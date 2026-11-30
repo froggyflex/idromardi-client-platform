@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Idromardi Autolettura",
+    "slug": "idromardi-autolettura",
+    "version": "1.0.0",
+    "platforms": [
+      "ios",
+      "android"
+    ],
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
+    "plugins": [
+      "expo-secure-store",
+      ["expo-camera", {
+        "cameraPermission": "Consenti a Idromardi Autolettura di fotografare il contatore per allegare la foto alla lettura.",
+        "microphonePermission": false,
+        "recordAudioAndroid": false,
+        "barcodeScannerEnabled": false
+      }]
+    ],
+    "ios": {
+      "bundleIdentifier": "it.idromardi.autolettura",
+      "supportsTablet": true,
+      "config": {
+        "usesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "it.idromardi.autolettura",
+      "permissions": [
+        "android.permission.INTERNET"
+      ]
+    },
+    "extra": {
+      "eas": {
+        "projectId": "f065de36-833e-4e46-ab1a-a9a721cbd967"
+      }
+    },
+    "owner": "froggyflex"
+  }
+}

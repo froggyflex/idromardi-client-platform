@@ -1,0 +1,48 @@
+{
+  "cli": { "appVersionSource": "remote" },
+  "build": {
+    "development": {
+      "distribution": "internal",
+      "environment": "development",
+      "channel": "autolettura-development",
+      "env": { "APP_VARIANT": "development" },
+      "android": { "buildType": "apk" }
+    },
+    "staging": {
+      "distribution": "store",
+      "environment": "preview",
+      "channel": "autolettura-staging",
+      "env": {
+        "APP_VARIANT": "staging",
+        "EXPO_PUBLIC_PORTAL_API_URL": "https://api.idromardi.it",
+        "EXPO_PUBLIC_PORTAL_WEB_URL": "https://app.idromardi.it"
+      },
+      "autoIncrement": true,
+      "android": { "buildType": "app-bundle" }
+    },
+    "staging-apk": {
+      "extends": "staging",
+      "distribution": "internal",
+      "autoIncrement": true,
+      "android": { "buildType": "apk" }
+    },
+    "production": {
+      "distribution": "store",
+      "environment": "production",
+      "channel": "autolettura-production",
+      "env": { "APP_VARIANT": "production" },
+      "autoIncrement": true,
+      "android": { "buildType": "app-bundle" }
+    }
+  },
+  "submit": {
+    "staging": {
+      "ios": { "ascAppId": "6841079503" },
+      "android": { "track": "internal" }
+    },
+    "production": {
+      "ios": {},
+      "android": { "track": "production", "releaseStatus": "draft" }
+    }
+  }
+}
