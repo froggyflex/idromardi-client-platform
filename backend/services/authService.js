@@ -13,6 +13,7 @@ function createSession(user) {
     {
       portalUserId: user.portalUserId,
       accountGroupId: user.accountGroupId,
+      temporaryPassword: Boolean(user.mustChangePassword),
       idAuto: user.idAuto,
       accessIdentifier: user.accessIdentifier,
       email: user.email || '',
