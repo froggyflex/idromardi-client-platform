@@ -26,13 +26,16 @@ function relay(operation, selectInput) {
           !["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname))) throw new Error("Invalid endpoint");
       const timestamp = String(Date.now());
       const signature = createHmac("sha256", secret).update(`customer-readings.v1:${operation}:${timestamp}:`).update(body).digest("hex");
+      const withPhoto = operation === "submitPhoto";
+      if (withPhoto) res.setTimeout(30_000);
       const result = await fetch(endpoint, {
-        method: "POST", body, redirect: "error", signal: AbortSignal.timeout(8000),
+        method: "POST", body, redirect: "error", signal: AbortSignal.timeout(withPhoto ? 20_000 : 8000),
         headers: { "Content-Type": "application/json", "X-Idromardi-Timestamp": timestamp, "X-Idromardi-Signature": signature },
       });
       const data = await result.json();
       if (result.ok) return res.json(data);
-      if (result.status >= 400 && result.status < 500 && data.code !== "BRIDGE_UNAUTHORIZED") {
+      if ((result.status >= 400 && result.status < 500 && data.code !== "BRIDGE_UNAUTHORIZED") ||
+          data.code === "PHOTO_STORAGE_FAILED") {
         return res.status(result.status).json({ code: data.code, message: data.error ?? "Richiesta non riuscita." });
       }
     } catch {
@@ -43,10 +46,26 @@ function relay(operation, selectInput) {
 }
 
 router.use(authenticate);
-router.get("/supplies", relay("eligible", () => ({})));
-router.post("/submissions", relay("submit", ({ body }) => ({
+const readingInput = ({ body }) => ({
   supplyId: body?.supplyId, value: body?.value, submissionId: body?.submissionId, context: body?.context,
+});
+router.post("/submissions/with-photo", express.json({ limit: "3mb", inflate: false }), relay("submitPhoto", req => ({
+  ...readingInput(req), photo: { jpeg: req.body?.photo?.jpeg, capturedAt: req.body?.photo?.capturedAt },
 })));
+router.use(express.json({ limit: "4kb" }));
+router.get("/supplies", relay("eligible", () => ({})));
+router.post("/submissions", relay("submit", readingInput));
 router.get("/history", relay("history", ({ query }) => ({ supplyId: query.supplyId, offset: query.offset })));
+
+// Do not return or log a JSON parser error's body, which can contain the photo.
+router.use((error, _req, res, next) => {
+  if (error.type === "entity.too.large") return res.status(413).json({
+    code: "PHOTO_TOO_LARGE", message: "La foto deve essere un JPEG di massimo 2 MB.",
+  });
+  if (error.status >= 400 && error.status < 500) return res.status(error.status).json({
+    code: "INVALID_BODY", message: "Dati dell’invio non leggibili.",
+  });
+  next(error);
+});
 
 module.exports = router;
