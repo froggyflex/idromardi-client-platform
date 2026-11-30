@@ -23,6 +23,7 @@ function authMiddleware(req, res, next) {
     req.user = {
       portalUserId: decoded.portalUserId,
       accountGroupId: decoded.accountGroupId,
+      temporaryPassword: decoded.temporaryPassword,
       idAuto: decoded.idAuto,
       accessIdentifier: decoded.accessIdentifier,
       email: decoded.email,
