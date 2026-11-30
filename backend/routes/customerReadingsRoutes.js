@@ -1,0 +1,52 @@
+const express = require("express");
+const { createHmac } = require("node:crypto");
+const authenticate = require("../middleware/authMiddleware");
+
+const router = express.Router();
+
+function relay(operation, selectInput) {
+  return async (req, res) => {
+    const secret = process.env.CUSTOMER_SELF_READINGS_BRIDGE_SECRET;
+    const base = process.env.CUSTOMER_SELF_READINGS_MAIN_API_URL;
+    res.set("Cache-Control", "no-store");
+    if (req.user.temporaryPassword) {
+      return res.status(403).json({ code: "PASSWORD_CHANGE_REQUIRED", message: "Cambia la password temporanea per continuare." });
+    }
+    if (req.user.temporaryPassword !== false) {
+      return res.status(401).json({ code: "INVALID_PORTAL_SESSION", message: "Accedi di nuovo al portale per continuare." });
+    }
+    if (!base || !secret || secret.length < 32) {
+      return res.status(503).json({ code: "UNAVAILABLE", message: "Il servizio di autolettura non è disponibile." });
+    }
+    const { accountGroupId, portalUserId } = req.user;
+    const body = JSON.stringify({ actor: { accountGroupId, portalUserId: String(portalUserId) }, input: selectInput(req) });
+    try {
+      const endpoint = new URL("/api/internal/customer-readings/" + operation, base);
+      if (endpoint.protocol !== "https:" && (endpoint.protocol !== "http:" ||
+          !["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname))) throw new Error("Invalid endpoint");
+      const timestamp = String(Date.now());
+      const signature = createHmac("sha256", secret).update(`customer-readings.v1:${operation}:${timestamp}:`).update(body).digest("hex");
+      const result = await fetch(endpoint, {
+        method: "POST", body, redirect: "error", signal: AbortSignal.timeout(8000),
+        headers: { "Content-Type": "application/json", "X-Idromardi-Timestamp": timestamp, "X-Idromardi-Signature": signature },
+      });
+      const data = await result.json();
+      if (result.ok) return res.json(data);
+      if (result.status >= 400 && result.status < 500 && data.code !== "BRIDGE_UNAUTHORIZED") {
+        return res.status(result.status).json({ code: data.code, message: data.error ?? "Richiesta non riuscita." });
+      }
+    } catch {
+      // A retry after an interrupted submission uses the same submission ID.
+    }
+    return res.status(503).json({ code: "RETRY_READINGS", message: "Servizio di autolettura temporaneamente non disponibile. Riprova tra poco." });
+  };
+}
+
+router.use(authenticate);
+router.get("/supplies", relay("eligible", () => ({})));
+router.post("/submissions", relay("submit", ({ body }) => ({
+  supplyId: body?.supplyId, value: body?.value, submissionId: body?.submissionId, context: body?.context,
+})));
+router.get("/history", relay("history", ({ query }) => ({ supplyId: query.supplyId, offset: query.offset })));
+
+module.exports = router;

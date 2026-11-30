@@ -152,6 +152,7 @@ app.get("/api/debug", (_req, res) => {
 ========================= */
 app.use("/api/registration", registrationRoutes);
 app.use("/api/auth", authRoutes);
+app.use("/api/portal/self-readings", require("./routes/customerReadingsRoutes"));
 app.use("/api/portal", portalRoutes);
 
 app.get("/api/debug", (_req, res) => {
