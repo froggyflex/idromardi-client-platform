@@ -3,7 +3,7 @@ import type { SavedPhoto } from "./reading-photos";
 export type Session = { token: string; accessIdentifier: string; mustChangePassword: boolean };
 export type Period = { year: number; month: number };
 type Availability = "OPEN" | "UPCOMING" | "CLOSED" | "PENDING" | "RECORDED";
-type ReadingWindow = Period & { opensAt: string; closesAt: string };
+type ReadingWindow = Period & { opensAt: string | null; closesAt: string | null };
 export type Supply = {
   id: string; condominio: string; address: string; interno: string | null; scala: string | null;
   meterSerial: string | null; previous: { value: number; date: string | null } | null;
@@ -14,6 +14,10 @@ export type Receipt = {
   id: string; supplyId: string; value: number; period: Period; submittedAt: string;
   status: "TO_BE_ACCEPTED" | "ACCEPTED" | "REJECTED"; reason: string | null; hasPhoto?: boolean;
 };
+export type OfficialReading = {
+  id: string; value: number; readOn: string | null; state: string; period: Period; consumption: number | null;
+};
+export type ReadingSummary = { recent: OfficialReading[]; count: number; average: number | null };
 export type Submit = { supplyId: string; value: number; context: string; submissionId: string; photo?: SavedPhoto; period?: string };
 
 export class ApiError extends Error {
@@ -60,7 +64,7 @@ const root = "/api/portal/self-readings";
 export const logIn = (numeroUtenza: string, password: string) => request<Session>("/api/auth/login", undefined, { numeroUtenza, password });
 export const changePassword = (numeroUtenza: string, currentPassword: string, newPassword: string) =>
   request<Session>("/api/auth/change-temporary-password", undefined, { numeroUtenza, currentPassword, newPassword });
-export const listSupplies = (token: string) => request<{ accountId: string; supplies: Supply[] }>(root + "/supplies", token);
+export const listSupplies = (token: string) => request<{ accountId: string; supplies: Supply[] }>(root + "/supplies?period=platform", token);
 export async function sendReading(token: string, payload: Submit, photo?: { jpeg: string; capturedAt: string }): Promise<Receipt> {
   if (payload.photo && !photo) throw new Error("Foto da inviare non disponibile.");
   const { supplyId, value, context, submissionId } = payload;
@@ -76,4 +80,5 @@ export async function sendReading(token: string, payload: Submit, photo?: { jpeg
   return receipt;
 }
 export const listHistory = (token: string, supplyId: string, offset = 0) =>
-  request<{ readings: Receipt[]; nextOffset: number | null }>(root + "/history?supplyId=" + encodeURIComponent(supplyId) + "&offset=" + offset, token);
+  request<{ readings: Receipt[]; nextOffset: number | null; summary?: ReadingSummary }>(
+    root + "/history?supplyId=" + encodeURIComponent(supplyId) + "&offset=" + offset, token);

@@ -53,7 +53,7 @@ router.post("/submissions/with-photo", express.json({ limit: "3mb", inflate: fal
   ...readingInput(req), photo: { jpeg: req.body?.photo?.jpeg, capturedAt: req.body?.photo?.capturedAt },
 })));
 router.use(express.json({ limit: "4kb" }));
-router.get("/supplies", relay("eligible", () => ({})));
+router.get("/supplies", relay("eligible", ({ query }) => ({ followPlatform: query.period === "platform" })));
 router.post("/submissions", relay("submit", readingInput));
 router.get("/history", relay("history", ({ query }) => ({ supplyId: query.supplyId, offset: query.offset })));
 

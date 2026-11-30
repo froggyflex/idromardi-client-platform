@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ActivityIndicator, Alert, AppState, Image, Keyboard, KeyboardAvoidingView, Linking, Platform,
+  ActivityIndicator, Alert, AppState, BackHandler, Image, Keyboard, KeyboardAvoidingView, Linking, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
+import { SymbolView } from "expo-symbols";
 import * as SecureStore from "expo-secure-store";
 import { randomUUID } from "expo-crypto";
-import { ApiError, changePassword, listHistory, listSupplies, logIn, sendReading, type Period, type Receipt,
-  type Session, type Submit, type Supply } from "./api";
-import { parseReading } from "./reading";
+import { ApiError, changePassword, listHistory, listSupplies, logIn, sendReading, type Receipt,
+  type ReadingSummary, type Session, type Submit, type Supply } from "./api";
+import { dateTime, formatDate, number, parseReading, periodName } from "./reading";
+import { HistoryReceipt, HistorySummary, statusLabel } from "./HistorySummary";
 import ReadingPhotoModal from "./ReadingPhotoModal";
 import { ReadingPhotoUnavailable, loadReadingPhoto, persistReadingPhoto, readingPhotoPreview, removeReadingPhoto,
   type SavedPhoto } from "./reading-photos";
@@ -17,16 +19,17 @@ import { ReadingPhotoUnavailable, loadReadingPhoto, persistReadingPhoto, reading
 const SESSION = "idromardi.autolettura.session.v1";
 const PENDING = "idromardi.autolettura.pending.v1";
 const keychain = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
-const number = new Intl.NumberFormat("it-IT");
-const dateTime = new Intl.DateTimeFormat("it-IT", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Rome" });
-const formatDate = (value: string) => value.split("-").reverse().join("/");
-const periodName = (period: Period) => `${String(period.month).padStart(2, "0")}/${period.year}`;
 const meterName = (supply: Supply) => supply.meterSerial ? `Contatore · ${supply.meterSerial}` : "Contatore · matricola non disponibile";
-const statusLabel = { TO_BE_ACCEPTED: "In attesa di verifica", ACCEPTED: "Accettata", REJECTED: "Respinta" };
 const availabilityLabel = {
   OPEN: "Invio aperto", UPCOMING: "In programma", CLOSED: "Invio chiuso",
   PENDING: "Lettura in verifica", RECORDED: "Lettura già registrata",
 };
+const tabs = [
+  { key: "home", label: "Lettura", icon: { ios: "drop", android: "water_drop" } },
+  { key: "history", label: "Storico", icon: { ios: "clock", android: "schedule" } },
+  { key: "account", label: "Profilo", icon: { ios: "person", android: "person" } },
+] as const;
+const heading = { home: "Autolettura", entry: "Invia autolettura", history: "Storico", account: "Profilo" };
 type Screen = "home" | "entry" | "history" | "account";
 type Pending = { accountId: string; payload: Submit };
 type Draft = { accountId: string; supplyId: string; period: string; input: string; photo?: SavedPhoto };
@@ -46,34 +49,34 @@ function Notice({ children, error = false }: { children: ReactNode; error?: bool
 }
 
 function Meter({ supply }: { supply: Supply }) {
-  return <>
-    <Text style={styles.cardTitle}>{supply.address || supply.condominio}</Text>
-    {!!supply.address && supply.condominio !== supply.address && <Text style={styles.secondary}>{supply.condominio}</Text>}
-    <Text style={styles.secondary}>{[supply.scala && "Scala " + supply.scala, supply.interno && "Interno " + supply.interno].filter(Boolean).join(" · ") || "Scala e interno non indicati"}</Text>
-    <Text style={styles.text}>{meterName(supply)}</Text>
-  </>;
+  return <View style={styles.meter}>
+    <SymbolView name={{ ios: "building.2", android: "apartment" }} tintColor={navy} size={25} />
+    <View style={styles.meterText}>
+      <Text style={styles.cardTitle}>{supply.address || supply.condominio}</Text>
+      {!!supply.address && supply.condominio !== supply.address && <Text style={styles.secondary}>{supply.condominio}</Text>}
+      <Text style={styles.secondary}>{[supply.scala && "Scala " + supply.scala, supply.interno && "Interno " + supply.interno,
+        supply.meterSerial ? "Matricola " + supply.meterSerial : "Matricola non disponibile"].filter(Boolean).join(" · ")}</Text>
+    </View>
+  </View>;
 }
 
-function ReadingContext({ supply }: { supply: Supply }) {
+function ReadingSchedule({ supply }: { supply: Supply }) {
   const windows = supply.windows ?? (supply.window ? [{ ...supply.window, availability: supply.availability }] : []);
-  return <>
-    <View style={styles.card}>
-      <Text accessibilityRole="header" style={styles.cardTitle}>Periodi di invio</Text>
-      {windows.length === 0 && <Text style={styles.secondary}>Nessun periodo di invio programmato.</Text>}
-      {windows.map(window => (
-        <View key={periodName(window)} style={[styles.window, window.availability === "OPEN" && styles.windowOpen]}>
-          <Text style={styles.label}>{periodName(window)} · {availabilityLabel[window.availability]}</Text>
-          <Text style={styles.secondary}>Dal {dateTime.format(new Date(window.opensAt))}</Text>
-          <Text style={styles.secondary}>Al {dateTime.format(new Date(window.closesAt))} · ora italiana</Text>
-        </View>
-      ))}
+  return <View style={styles.schedule}>
+    <SymbolView name={{ ios: "calendar", android: "calendar_today" }} tintColor={navy} size={22} />
+    <View style={styles.meterText}>
+      {windows.length === 0 && <Text style={styles.text}>Nessun periodo aperto per questa utenza.</Text>}
+      {windows.map(window => <View key={periodName(window)} style={styles.scheduleRow}>
+        <Text style={styles.label}>Periodo {periodName(window)} · {availabilityLabel[window.availability]}</Text>
+        {window.availability === "UPCOMING" && window.opensAt && <Text style={styles.secondary}>
+          Invio dal {dateTime.format(new Date(window.opensAt))}
+        </Text>}
+        {(window.availability === "OPEN" || window.availability === "UPCOMING") && window.closesAt && <Text style={styles.secondary}>
+          Invio entro il {dateTime.format(new Date(window.closesAt))} · ora italiana
+        </Text>}
+      </View>)}
     </View>
-    <View style={styles.card}>
-      <Text style={styles.cardTitle}>Ultima lettura ufficiale</Text>
-      <Text style={styles.text}>{supply.previous ? `${number.format(supply.previous.value)} m³ · ${supply.previous.date
-        ? formatDate(supply.previous.date) : "data non disponibile"}` : "Lettura precedente non disponibile"}</Text>
-    </View>
-  </>;
+  </View>;
 }
 
 async function readStored<T>(key: string): Promise<T | null> {
@@ -87,10 +90,11 @@ function Workspace() {
   const [temporary, setTemporary] = useState(false);
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [success, setSuccess] = useState<Receipt | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [supplies, setSupplies] = useState<Supply[] | null>(null);
@@ -101,6 +105,8 @@ function Workspace() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [photoOpen, setPhotoOpen] = useState("");
   const [records, setRecords] = useState<Receipt[] | null>(null);
+  const [summary, setSummary] = useState<ReadingSummary | undefined>();
+  const [selectingSupply, setSelectingSupply] = useState(false);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
   const active = useRef<Session | null>(null);
@@ -117,6 +123,7 @@ function Workspace() {
   const currentDraft = draft?.accountId === accountId && draft.supplyId === supply?.id && draft.period === entryPeriod ? draft : null;
   const typed = retry ? String(retry.value) : currentDraft?.input ?? "";
   const anotherPending = Boolean(pending && pending.accountId === accountId && !retry);
+  const canSend = supply?.availability === "OPEN" && Boolean(supply.context) && !anotherPending;
 
   useEffect(() => {
     let activeRead = true;
@@ -134,7 +141,8 @@ function Workspace() {
   const sessionExpired = useCallback((message: string) => {
     active.current = null;
     pendingAccount.current = "";
-    setSession(null); setAccountId(""); setSupplies(null); setSelectedId(""); setScreen("home"); setRecords(null); setSuccess("");
+    setSession(null); setAccountId(""); setSupplies(null); setSelectedId(""); setScreen("home"); setRecords(null); setSuccess(null);
+    setSummary(undefined); setSelectingSupply(false); setPasswordVisible(false);
     setPending(null); setPhotoOpen(""); setHistoryBusy(false); setRefreshing(false);
     setError(message);
     return SecureStore.deleteItemAsync(SESSION, keychain);
@@ -174,7 +182,8 @@ function Workspace() {
       }
       setAccountId(result.accountId);
       setSupplies(result.supplies);
-      setSelectedId(previous => result.supplies.some(item => item.id === previous) ? previous : pendingSupplyId);
+      setSelectedId(previous => result.supplies.some(item => item.id === previous) ? previous
+        : pendingSupplyId || (result.supplies.find(item => item.availability === "OPEN") ?? result.supplies[0])?.id || "");
     } catch (failure) { if (isCurrent()) await showError(failure, current); }
     finally { if (isCurrent()) setRefreshing(false); }
   }, [showError]);
@@ -195,6 +204,7 @@ function Workspace() {
       const page = await listHistory(current.token, supplyId, offset);
       if (active.current !== current || generation !== historyLoad.current) return;
       setRecords(previous => offset ? [...previous ?? [], ...page.readings] : page.readings);
+      if (offset === 0) setSummary(page.summary);
       setNextOffset(page.nextOffset);
     } catch (failure) {
       if (generation === historyLoad.current) await showError(failure, current);
@@ -220,11 +230,12 @@ function Workspace() {
       const result = temporary ? await changePassword(identifier, password, newPassword) : await logIn(identifier, password);
       setIdentifier(result.accessIdentifier);
       if (result.mustChangePassword) {
+        setPasswordVisible(false);
         setTemporary(true);
         return;
       }
       await SecureStore.setItemAsync(SESSION, JSON.stringify(result), keychain);
-      setTemporary(false); setPassword(""); setNewPassword(""); setConfirmPassword("");
+      setTemporary(false); setPassword(""); setPasswordVisible(false); setNewPassword(""); setConfirmPassword("");
       setRefreshing(false);
       active.current = result; setSession(result);
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Accesso non riuscito."); }
@@ -238,8 +249,28 @@ function Workspace() {
     catch { setError("Impossibile aprire il sito del portale."); }
   }
 
-  function navigate(next: Screen) {
-    setError(""); setSuccess(""); setRecords(null); setNextOffset(null); setPhotoOpen(""); setScreen(next);
+  const navigate = useCallback((next: Screen) => {
+    if (next === screen) return;
+    setError(""); setSuccess(null); setRecords(null); setSummary(undefined); setNextOffset(null);
+    setSelectingSupply(false); setPhotoOpen(""); setScreen(next);
+  }, [screen]);
+
+  useEffect(() => {
+    if (screen !== "entry" && !selectingSupply) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!busy) {
+        if (selectingSupply) setSelectingSupply(false);
+        else navigate("home");
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  }, [busy, navigate, screen, selectingSupply]);
+
+  function selectSupply(nextId: string) {
+    setSelectingSupply(false);
+    if (nextId === supply?.id) return;
+    setSelectedId(nextId); setRecords(null); setSummary(undefined); setNextOffset(null); setError("");
   }
 
   function updateDraft(input: string, photo?: SavedPhoto) {
@@ -263,10 +294,8 @@ function Workspace() {
       setPending(null); setDraft(null);
       await SecureStore.deleteItemAsync(key, keychain).then(() => removeReadingPhoto(payload.photo?.reference)).catch(() => {});
       if (draft?.photo?.reference !== payload.photo?.reference) removeReadingPhoto(draft?.photo?.reference);
-      navigate("home");
-      setSuccess(confirmed.status === "TO_BE_ACCEPTED" ? (confirmed.hasPhoto ? "Lettura e foto inviate, in attesa di verifica."
-        : "Lettura inviata, in attesa di verifica.")
-        : `Invio già ricevuto · ${statusLabel[confirmed.status]}.`);
+      navigate("history");
+      setSuccess(confirmed);
       await refreshSupplies(session);
     } catch (failure) {
       const missingPhoto = failure instanceof ReadingPhotoUnavailable;
@@ -303,16 +332,23 @@ function Workspace() {
   if (!session) return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.login}>
       <Image source={require("../assets/brand.png")} resizeMode="contain" style={styles.logo} accessible accessibilityLabel="Idromardi" />
-      <Text accessibilityRole="header" style={styles.title}>{temporary ? "Cambia password" : "Autolettura"}</Text>
-      <Text style={styles.secondary}>{temporary ? "Scegli una nuova password per accedere." : "Accedi con le credenziali del portale clienti."}</Text>
+      <Text accessibilityRole="header" style={styles.title}>{temporary ? "Cambia password" : "Accedi"}</Text>
+      <Text style={styles.secondary}>{temporary ? "Scegli una nuova password per accedere." : "Usa le credenziali del portale Idromardi."}</Text>
       {error && <Notice error>{error}</Notice>}
       {!temporary ? <>
         <Text style={styles.label}>Numero utenza</Text>
         <TextInput accessibilityLabel="Numero utenza" style={styles.input} value={identifier} onChangeText={setIdentifier}
           autoCapitalize="none" autoCorrect={false} autoComplete="username" editable={!busy} />
         <Text style={styles.label}>Password</Text>
-        <TextInput accessibilityLabel="Password" style={styles.input} value={password} onChangeText={setPassword}
-          secureTextEntry autoCapitalize="none" autoComplete="current-password" editable={!busy} />
+        <View style={styles.passwordBox}>
+          <TextInput accessibilityLabel="Password" style={[styles.input, styles.passwordInput]} value={password} onChangeText={setPassword}
+            secureTextEntry={!passwordVisible} autoCapitalize="none" autoComplete="current-password" editable={!busy} />
+          <Pressable accessibilityRole="button" accessibilityLabel={passwordVisible ? "Nascondi password" : "Mostra password"}
+            style={styles.endIcon} onPress={() => setPasswordVisible(value => !value)}>
+            <SymbolView name={passwordVisible ? { ios: "eye.slash", android: "visibility_off" } : { ios: "eye", android: "visibility" }}
+              tintColor={navy} size={22} />
+          </Pressable>
+        </View>
       </> : <>
         <Text style={styles.label}>Nuova password</Text>
         <TextInput accessibilityLabel="Nuova password" style={styles.input} value={newPassword} onChangeText={setNewPassword}
@@ -325,17 +361,28 @@ function Workspace() {
         disabled={busy || !identifier.trim() || !password} action={() => void authenticate()} />
       {temporary
         ? <Button label="Torna all’accesso" disabled={busy} action={() => { setTemporary(false); setPassword(""); setNewPassword(""); setConfirmPassword(""); setError(""); }} />
-        : <><Button label="Recupera la password" action={() => void openPortal("/?recupera=1")} />
-          <Button label="Registrati sul portale" action={() => void openPortal("/registrati")} /></>}
+        : <><Pressable accessibilityRole="link" style={styles.loginLink} onPress={() => void openPortal("/?recupera=1")}>
+          <Text style={[styles.link, styles.underline]}>Password dimenticata?</Text>
+        </Pressable><View style={styles.divider} />
+          <Pressable accessibilityRole="link" style={styles.loginLink} onPress={() => void openPortal("/registrati")}>
+            <Text style={styles.link}>Registrati</Text>
+          </Pressable></>}
     </ScrollView>
   </KeyboardAvoidingView>;
 
   return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
-    <View style={styles.top}><Image source={require("../assets/brand.png")} resizeMode="contain" style={styles.mark} accessible accessibilityLabel="Idromardi" /></View>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-      <Text accessibilityRole="header" style={styles.title}>{({ home: "Autolettura", entry: "Inserisci lettura", history: "Storico", account: "Account" })[screen]}</Text>
+    <View style={styles.top}>
+      {screen === "entry" && <Pressable accessibilityRole="button" accessibilityLabel="Torna a Lettura" style={styles.back}
+        disabled={busy} onPress={() => navigate("home")}>
+        <SymbolView name={{ ios: "arrow.left", android: "arrow_back" }} tintColor="white" size={23} />
+      </Pressable>}
+      {screen === "home" && <View style={styles.brandBadge}>
+        <Image source={require("../assets/brand.png")} resizeMode="contain" style={styles.mark} accessible accessibilityLabel="Idromardi" />
+      </View>}
+      <Text accessibilityRole="header" style={styles.headerTitle}>{heading[screen]}</Text>
+    </View>
+    <ScrollView key={screen} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       {error && <Notice error>{error}</Notice>}
-      {success && <Notice>{success}</Notice>}
       {screen === "account" ? <>
         <View style={styles.card}><Text style={styles.cardTitle}>Numero utenza di accesso</Text><Text style={styles.text}>{session.accessIdentifier}</Text></View>
         <Button label="Apri il portale clienti" action={() => void openPortal("/")} />
@@ -347,38 +394,61 @@ function Workspace() {
       </> : <>
         {refreshing && supplies === null && <ActivityIndicator accessibilityLabel="Caricamento utenze" />}
         {supplies?.length === 0 && <Notice>Nessuna utenza attiva associata a questo account.</Notice>}
-        {screen !== "entry" && <>
-          {supplies && supplies.length > 1 && <Text accessibilityRole="header" style={styles.cardTitle}>Scegli l’utenza</Text>}
+        {screen === "history" && success && success.supplyId === supply?.id && <View style={styles.success} accessibilityLiveRegion="polite">
+          <SymbolView name={{ ios: "checkmark.circle.fill", android: "check_circle" }} tintColor="#166534" size={27} />
+          <View style={styles.meterText}>
+            <Text style={styles.successTitle}>{success.status === "TO_BE_ACCEPTED" ? "Lettura inviata" : "Invio già ricevuto"}</Text>
+            <Text style={styles.text}>{statusLabel[success.status]}{success.hasPhoto ? " · Foto allegata" : ""}</Text>
+          </View>
+        </View>}
+        {screen === "history" && supply && <Pressable accessibilityRole={supplies?.length === 1 ? undefined : "button"}
+          accessibilityLabel={`${supply.address || supply.condominio}${supply.interno ? ", interno " + supply.interno : ""}`}
+          accessibilityHint={(supplies?.length ?? 0) > 1 ? "Mostra le utenze disponibili" : undefined} accessibilityState={{ expanded: selectingSupply }}
+          disabled={supplies?.length === 1} style={[styles.card, styles.selector]} onPress={() => setSelectingSupply(value => !value)}>
+          <Meter supply={supply} />
+          {(supplies?.length ?? 0) > 1 && <SymbolView name={selectingSupply ? { ios: "chevron.up", android: "expand_less" }
+            : { ios: "chevron.down", android: "expand_more" }} tintColor={navy} size={21} />}
+        </Pressable>}
+        {(screen === "home" || (screen === "history" && selectingSupply)) && <>
+          {screen === "home" && !!supplies?.length && <Text accessibilityRole="header" style={styles.title}>
+            {supplies.length > 1 ? "Scegli l’utenza" : "La tua utenza"}
+          </Text>}
+          {supplies?.length === 1 && <View style={[styles.card, styles.selected]}><Meter supply={supplies[0]} /></View>}
           {supplies && supplies.length > 1 && supplies.map(item => {
             const selected = item.id === supply?.id;
             return <Pressable accessibilityRole="radio" accessibilityState={{ selected, checked: selected }} key={item.id} disabled={busy}
-              onPress={() => { setSelectedId(item.id); setRecords(null); setNextOffset(null); setError(""); }}
-              style={[styles.card, selected && styles.selected]}>
+              onPress={() => selectSupply(item.id)}
+              style={[styles.card, styles.selector, selected && styles.selected]}>
               <Meter supply={item} />
-              <Text style={styles.secondary}>{item.window ? `${periodName(item.window)} · ${availabilityLabel[item.availability]}`
-                : "Nessun periodo di invio programmato"}</Text>
+              <SymbolView name={selected ? { ios: "largecircle.fill.circle", android: "radio_button_checked" }
+                : { ios: "circle", android: "radio_button_unchecked" }} tintColor={selected ? "#205296" : "#6f7a8d"} size={22} />
             </Pressable>;
           })}
         </>}
         {supply && <>
-          {(screen === "entry" || supplies?.length === 1) && <View style={[styles.card, styles.selected]}>
-            <Text style={styles.label}>Utenza selezionata</Text>
-            <Meter supply={supply} />
-          </View>}
-          {screen !== "history" && <>
-            <ReadingContext supply={supply} />
-            {screen === "home" && retry && <Notice>Invio da confermare · {number.format(retry.value)} m³</Notice>}
+          {screen === "home" && <>
+            <ReadingSchedule supply={supply} />
+            {retry && <Notice>Invio da confermare · {number.format(retry.value)} m³</Notice>}
             {anotherPending && <Notice>Seleziona l’utenza con l’invio in sospeso per completarlo.</Notice>}
           </>}
           {screen === "entry" && <>
-            <Text style={styles.label}>Lettura del contatore in m³</Text>
-            <Text style={styles.secondary}>Inserisci solo le cifre intere prima della virgola. Il campo accetta anche zero.</Text>
+            <View style={[styles.card, styles.selected]}><Meter supply={supply} /></View>
+            <View style={styles.previous}>
+              <Text style={styles.label}>Ultima lettura ufficiale</Text>
+              {supply.previous ? <>
+                <Text style={styles.previousValue}>{number.format(supply.previous.value)} m³</Text>
+                {supply.previous.date && <Text style={styles.secondary}>{formatDate(supply.previous.date)}</Text>}
+              </> : <Text style={styles.secondary}>Lettura precedente non disponibile.</Text>}
+            </View>
+            {(canSend || retry) && <>
+            <Text style={styles.cardTitle}>Lettura attuale</Text>
             <View style={styles.readingInput}>
-              <TextInput accessibilityLabel="Lettura del contatore in metri cubi" style={[styles.input, styles.numeric]} placeholder="Es. 12345"
+              <TextInput accessibilityLabel="Lettura del contatore in metri cubi" style={styles.numeric} placeholder="Es. 12345"
                 keyboardType="number-pad" inputMode="numeric" maxLength={14} value={typed} editable={!busy && !retry}
                 onChangeText={input => { setError(""); updateDraft(input, currentDraft?.photo); }} />
-              <Text style={styles.cardTitle}>m³</Text>
+              <Text style={styles.unit}>m³</Text>
             </View>
+            <Text style={styles.secondary}>Inserisci solo le cifre intere in metri cubi.</Text>
             {retry ? <Notice>{retry.photo ? "Lettura e foto salvate sul dispositivo." : "Lettura salvata sul dispositivo."} Riprova lo stesso invio per ricevere la conferma.</Notice>
               : supply.availability === "OPEN" && <View style={styles.card}>
                 <Text accessibilityRole="header" style={styles.cardTitle}>Foto del contatore</Text>
@@ -392,18 +462,18 @@ function Workspace() {
                   <Button label="Scatta foto" disabled={busy} action={() => { Keyboard.dismiss(); setPhotoOpen(cameraKey); }} />
                 </>}
               </View>}
+            </>}
+            <ReadingSchedule supply={supply} />
           </>}
           {screen === "history" && <>
             {historyBusy && <ActivityIndicator accessibilityLabel="Caricamento dello storico" />}
+            {summary && <HistorySummary summary={summary} />}
+            {records !== null && <Text accessibilityRole="header" style={styles.cardTitle}>Autoletture inviate</Text>}
             {records?.length === 0 && <Notice>Nessuna autolettura inviata per questa utenza.</Notice>}
-            {records?.map(record => <View key={record.id} style={styles.card}>
-              <Text style={styles.cardTitle}>{number.format(record.value)} m³</Text>
-              <Text style={styles.text}>{statusLabel[record.status]}</Text>
-              <Text style={styles.secondary}>Periodo {periodName(record.period)} · Inviata {dateTime.format(new Date(record.submittedAt))}</Text>
-              {record.hasPhoto && <Text style={styles.secondary}>Foto allegata</Text>}
-              {record.reason && <Text style={styles.text}>{record.reason}</Text>}
-              {record.status === "REJECTED" && supply.availability === "OPEN" && supply.window?.year === record.period.year &&
-                supply.window.month === record.period.month && !anotherPending && <Button label="Invia una nuova lettura" action={() => navigate("entry")} />}
+            {records?.map((record, index) => <View key={record.id} style={styles.receipt}>
+              <HistoryReceipt record={record} />
+              {index === 0 && record.status === "REJECTED" && canSend && supply.window?.year === record.period.year &&
+                supply.window.month === record.period.month && <Button label="Invia una nuova lettura" action={() => navigate("entry")} />}
             </View>)}
             {nextOffset !== null && <Button label="Carica altre letture" disabled={historyBusy}
               action={() => void loadHistory(session, supply.id, nextOffset)} />}
@@ -416,20 +486,21 @@ function Workspace() {
         }} />}
       </>}
     </ScrollView>
-    {(screen === "home" || screen === "entry") && <View style={styles.action}>
-      <Button primary label={busy ? "Invio in corso…" : retry ? "Riprova invio" : screen === "home" ? "Invia autolettura" : "Controlla e invia"}
-        disabled={!supply || busy || anotherPending || (!retry && (supply.availability !== "OPEN" || (screen === "entry" && !typed.trim())))}
+    {(screen === "home" || screen === "entry") && (canSend || retry) && <View style={styles.action}>
+      <Button primary label={busy ? "Invio in corso…" : retry ? "Riprova invio" : screen === "home" ? "Invia autolettura" : "Rivedi e conferma"}
+        disabled={busy || (!retry && screen === "entry" && !typed.trim())}
         action={screen === "home" && !retry ? () => navigate("entry") : confirmReading} />
     </View>}
-    <View accessibilityRole="tablist" style={styles.navigation}>
-      {([["home", "Lettura"], ["history", "Storico"], ["account", "Account"]] as const).map(([tab, label]) => {
-        const selected = screen === tab || (screen === "entry" && tab === "home");
-        return <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected, disabled: busy }} disabled={busy}
-          style={[styles.tab, selected && styles.activeTab]} onPress={() => navigate(tab)}>
+    {screen !== "entry" && <View accessibilityRole="tablist" style={styles.navigation}>
+      {tabs.map(({ key, label, icon }) => {
+        const selected = screen === key;
+        return <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected, disabled: busy }} disabled={busy}
+          style={[styles.tab, selected && styles.activeTab]} onPress={() => navigate(key)}>
+          <SymbolView name={icon} tintColor={selected ? navy : "#58637a"} size={22} />
           <Text style={[styles.tabLabel, selected && styles.activeTabLabel]}>{label}</Text>
         </Pressable>;
       })}
-    </View>
+    </View>}
     {photoOpen && photoOpen === cameraKey && supply?.availability === "OPEN" && <ReadingPhotoModal key={cameraKey} initialPhoto={currentDraft?.photo} onClose={() => setPhotoOpen("")}
       onAttach={async (photo, capturedAt) => {
         const saved = await persistReadingPhoto(photo, capturedAt);
@@ -449,9 +520,13 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   shell: { flex: 1, backgroundColor: "#f5f7fb" },
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  top: { backgroundColor: "white", paddingHorizontal: 20, paddingVertical: 10, borderBottomWidth: 1, borderColor: "#dae0eb" },
-  mark: { width: 108, height: 35 },
-  logo: { width: 164, height: 54, marginBottom: 12 },
+  top: { minHeight: 65, backgroundColor: navy, paddingHorizontal: 18, paddingVertical: 10,
+    flexDirection: "row", alignItems: "center", gap: 12 },
+  headerTitle: { flexShrink: 1, color: "white", fontSize: 23, fontWeight: "800" },
+  brandBadge: { backgroundColor: "white", borderRadius: 7, padding: 5 },
+  mark: { width: 88, height: 28 },
+  logo: { width: 190, height: 62, marginBottom: 16 },
+  back: { minHeight: 44, minWidth: 44, marginLeft: -8, alignItems: "center", justifyContent: "center" },
   login: { width: "100%", maxWidth: 540, alignSelf: "center", padding: 24, gap: 12, flexGrow: 1, justifyContent: "center" },
   content: { width: "100%", maxWidth: 660, alignSelf: "center", padding: 20, gap: 14 },
   title: { fontSize: 32, fontWeight: "800", color: navy },
@@ -460,9 +535,18 @@ const styles = StyleSheet.create({
   secondary: { fontSize: 15, color: "#465571" },
   label: { fontSize: 15, fontWeight: "700", color: navy },
   card: { gap: 5, padding: 16, backgroundColor: "white", borderRadius: 15, borderWidth: 1, borderColor: "#d4ddec" },
-  selected: { borderColor: "#41557d", backgroundColor: "#edf2fa" },
-  window: { marginTop: 6, padding: 12, gap: 4, borderRadius: 9, backgroundColor: "#f1f4f9" },
-  windowOpen: { backgroundColor: "#e5f4ed" },
+  selector: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  selected: { borderColor: "#547cae", backgroundColor: "#e8f0fc" },
+  meter: { flexGrow: 1, flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 12 },
+  meterText: { flex: 1, minWidth: 0, gap: 4 },
+  schedule: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 12 },
+  scheduleRow: { gap: 3, marginBottom: 6 },
+  previous: { paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#d4ddec", gap: 4 },
+  previousValue: { color: navy, fontSize: 31, fontWeight: "800", fontVariant: ["tabular-nums"] },
+  receipt: { gap: 8 },
+  success: { flexDirection: "row", alignItems: "center", gap: 12, borderWidth: 1, borderColor: "#8dc7a1",
+    borderRadius: 14, padding: 15, backgroundColor: "#e5f5e9" },
+  successTitle: { color: "#14532d", fontWeight: "800", fontSize: 19 },
   photoPreview: { width: "100%", height: 140, borderRadius: 8, backgroundColor: "#162445" },
   button: { minHeight: 50, alignItems: "center", justifyContent: "center", paddingHorizontal: 16, paddingVertical: 10,
     borderRadius: 11, borderColor: "#a8b6ce", borderWidth: 1, backgroundColor: "white" },
@@ -473,14 +557,24 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.78 },
   notice: { padding: 14, color: "#203e64", backgroundColor: "#e6eff8", borderRadius: 10, fontSize: 16 },
   error: { color: "#85162c", backgroundColor: "#fbe6ea" },
+  passwordBox: { justifyContent: "center" },
+  passwordInput: { paddingRight: 55 },
+  endIcon: { position: "absolute", right: 3, minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center" },
+  loginLink: { minHeight: 46, justifyContent: "center", alignItems: "center" },
+  link: { fontWeight: "700", fontSize: 16, color: navy },
+  underline: { textDecorationLine: "underline" },
+  divider: { height: 1, backgroundColor: "#d4ddec" },
   input: { minHeight: 52, backgroundColor: "white", borderRadius: 10, borderColor: "#8193b6", borderWidth: 1,
     paddingHorizontal: 14, paddingVertical: 9, fontSize: 17, color: navy },
-  readingInput: { flexDirection: "row", alignItems: "center", gap: 12 },
-  numeric: { flex: 1, minHeight: 64, fontSize: 29, fontWeight: "700", fontVariant: ["tabular-nums"] },
-  action: { paddingHorizontal: 20, paddingVertical: 8, backgroundColor: "white" },
+  readingInput: { flexDirection: "row", alignItems: "center", backgroundColor: "white", borderRadius: 11,
+    minHeight: 76, borderColor: navy, borderWidth: 1.5 },
+  numeric: { flex: 1, minWidth: 0, minHeight: 68, paddingHorizontal: 14, color: navy, fontSize: 35, fontWeight: "800", fontVariant: ["tabular-nums"] },
+  unit: { borderLeftWidth: 1, borderColor: "#d4ddec", paddingHorizontal: 16, paddingVertical: 8, color: navy, fontSize: 22 },
+  action: { width: "100%", maxWidth: 660, alignSelf: "center", paddingHorizontal: 20, paddingVertical: 10, backgroundColor: "#f5f7fb" },
   navigation: { flexDirection: "row", borderTopWidth: 1, borderColor: "#d4ddec", padding: 5, gap: 6, backgroundColor: "white" },
-  tab: { flex: 1, minHeight: 48, justifyContent: "center", padding: 7, borderRadius: 9 },
-  activeTab: { backgroundColor: "#e8eef8" },
-  tabLabel: { color: "#445471", fontSize: 15, textAlign: "center", fontWeight: "600" },
+  tab: { flex: 1, minHeight: 55, justifyContent: "center", alignItems: "center", gap: 4, padding: 5,
+    borderBottomWidth: 3, borderBottomColor: "transparent" },
+  activeTab: { backgroundColor: "#f2f6fc", borderBottomColor: navy },
+  tabLabel: { color: "#445471", fontSize: 13, textAlign: "center", fontWeight: "600" },
   activeTabLabel: { color: navy, fontWeight: "800" },
 });
