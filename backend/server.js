@@ -100,12 +100,6 @@ app.use((req, res, next) => {
 // );
 
 /* =========================
-   BODY PARSER
-========================= */
-app.use(express.json());
-
-
-/* =========================
    TIMEOUT HANDLING
 ========================= */
 app.use((req, res, next) => {
@@ -121,6 +115,9 @@ app.use((req, res, next) => {
   );
   next();
 });
+
+app.use("/api/portal/self-readings", require("./routes/customerReadingsRoutes"));
+app.use(express.json());
 
 /* =========================
    HEALTH CHECK
@@ -152,7 +149,6 @@ app.get("/api/debug", (_req, res) => {
 ========================= */
 app.use("/api/registration", registrationRoutes);
 app.use("/api/auth", authRoutes);
-app.use("/api/portal/self-readings", require("./routes/customerReadingsRoutes"));
 app.use("/api/portal", portalRoutes);
 
 app.get("/api/debug", (_req, res) => {
