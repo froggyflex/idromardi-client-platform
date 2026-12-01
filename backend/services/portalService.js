@@ -2,6 +2,8 @@ const pool = require("../config/db");
 const ExcelJS = require("exceljs");
 const OpenAI = require("openai");
 const crypto = require("crypto");
+const { readFile, realpath, stat } = require("node:fs/promises");
+const path = require("node:path");
 
 const BASE_URL = process.env.BASE_URL || "";
 const DOCUMENTS_BASE_URL =
@@ -23,6 +25,7 @@ const R2_ACCESS_KEY_ID =
 const R2_SECRET_ACCESS_KEY =
   process.env.R2_SECRET_ACCESS_KEY || process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || "";
 const R2_REGION = process.env.R2_REGION || "auto";
+const MAX_BILL_BYTES = 10 * 1024 * 1024;
 
 const r2ListCache = new Map();
 
@@ -589,7 +592,7 @@ async function getInvoiceRowsByUtenzeIds(utenzaIds) {
   return rows;
 }
 
-async function getBillDocumentsByUtenzeIds(utenzaIds) {
+async function getBillDocumentsByUtenzeIds(utenzaIds, documentId = null) {
   if (!utenzaIds.length) return [];
 
   const placeholders = utenzaIds.map(() => "?").join(", ");
@@ -617,14 +620,66 @@ async function getBillDocumentsByUtenzeIds(utenzaIds) {
         ON u.id COLLATE utf8mb4_unicode_ci
          = rp.id_utenza COLLATE utf8mb4_unicode_ci
 
-      WHERE rp.id_utenza IN (${placeholders})
+      WHERE rp.id_utenza IN (${placeholders}) ${documentId ? "AND rp.id = ?" : ""}
 
       ORDER BY rp.created_at DESC
     `,
-    utenzaIds
+    documentId ? [...utenzaIds, documentId] : utenzaIds
   );
 
   return rows;
+}
+
+const isPdf = bytes => bytes.length <= MAX_BILL_BYTES && bytes.subarray(0, 5).toString() === "%PDF-";
+
+async function readLocalLegacyBill(objectPath) {
+  if (!/^\/?storage\//.test(objectPath)) return null;
+  try {
+    const root = await realpath(path.resolve(__dirname, "..", "storage"));
+    const file = await realpath(path.join(root, objectPath.replace(/^\/?storage\//, "")));
+    const relative = path.relative(root, file);
+    if (!relative || path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) return null;
+    const info = await stat(file);
+    if (!info.isFile() || info.size > MAX_BILL_BYTES) return null;
+    const bytes = await readFile(file);
+    return isPdf(bytes) ? bytes : null;
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes(error.code)) return null;
+    throw error;
+  }
+}
+
+async function getStoredLegacyBillPdf(accountGroupId, supplyId, documentId) {
+  const supplies = await getRowsByAccountGroupId(accountGroupId);
+  const supply = supplies.find(row => String(row.utenza_id) === supplyId);
+  if (!supply) return null;
+  const [bill] = await getBillDocumentsByUtenzeIds([supplyId], documentId);
+  if (!bill || (bill.condominio_id && bill.condominio_id !== supply.condominio_id)) return null;
+
+  const objectPath = String(bill.filepath || "").trim();
+  if (!objectPath || /(?:^|[/\\])\.{1,2}(?:$|[/\\])/.test(objectPath)) return null;
+  const localPdf = await readLocalLegacyBill(objectPath);
+  if (localPdf) return localPdf;
+  const configuredOrigins = [BASE_URL, DOCUMENTS_BASE_URL].filter(value => /^https:\/\//i.test(value)).map(value => new URL(value).origin);
+  const candidates = [];
+  if (!/^https?:\/\//i.test(objectPath) && R2_BUCKET && R2_ENDPOINT && R2_ACCESS_KEY_ID && R2_SECRET_ACCESS_KEY) {
+    const url = new URL(`${getR2BaseEndpoint()}/${R2_BUCKET}/${encodeObjectPath(buildDocumentObjectPath(bill))}`);
+    if (url.protocol === "https:") candidates.push({ url, headers: getSignedR2Headers(url) });
+  }
+  const publicUrl = buildDocumentUrl(bill);
+  if (/^https:\/\//i.test(publicUrl || "")) {
+    const url = new URL(publicUrl);
+    if (!url.username && !url.password && configuredOrigins.includes(url.origin)) candidates.push({ url });
+  }
+  for (const { url, headers } of candidates) {
+    const response = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(6000) });
+    if ([403, 404, 410].includes(response.status)) { await response.body?.cancel(); continue; }
+    if (!response.ok) throw new Error("Archivio bollette non raggiungibile.");
+    if (Number(response.headers.get("content-length")) > MAX_BILL_BYTES) { await response.body?.cancel(); return null; }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (isPdf(bytes)) return bytes;
+  }
+  return null;
 }
 
 async function resolveBillDocuments(utenzaIds) {
@@ -760,6 +815,7 @@ module.exports = {
   updatePortalProfile,
   getPortalDataByAccountGroupId,
   getPortalBillDocuments,
+  getStoredLegacyBillPdf,
   exportInvoicesByAccountGroupId,
   askPortalAssistant,
 };

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listBills, listHistory, listSupplies, sendReading } from "../src/api.ts";
-import { billPdfUrl, billYear, filterBills } from "../src/bills.ts";
+import { downloadBill, listBills, listHistory, listSupplies, sendReading } from "../src/api.ts";
+import { billTitle, billYear, filterBills } from "../src/bills.ts";
 
 test("waits for the readings service to start while preserving real authorization errors", { timeout: 5000 }, async (context) => {
   const original = process.env.EXPO_PUBLIC_PORTAL_API_URL;
@@ -84,20 +84,31 @@ test("fetches issued bills for the selected supply and searches by words, period
     else process.env.EXPO_PUBLIC_PORTAL_API_URL = original;
   });
   const bills = [
-    { id: "123", periodKey: "2026_03", period: "1° trimestre 2026", filename: "Bolletètta Roma.pdf", date: "15 mar 2026", fileUrl: "https://bills.example/123.pdf" },
-    { id: "456", periodKey: "2025_12", period: "4° trimestre 2025", filename: "Bolletta Roma.pdf", date: "08 gen 2026", fileUrl: null },
+    { id: "123", source: "legacy", periodKey: "2026_03", period: "1° trimestre 2026", filename: "Bolletètta Roma.pdf", date: "2026-03-15" },
+    { id: "456", source: "generated", periodKey: "2025_12", period: "", filename: "a47621a9-e07d-4c65-a5f5-057bb99f4794.pdf", date: "2026-01-08" },
   ];
   context.mock.method(globalThis, "fetch", async (url, options) => {
-    assert.ok(url.endsWith("/api/portal/invoices/documents?supplyId=fixture%20supply"));
+    assert.ok(url.endsWith("/api/portal/self-readings/bills?supplyId=fixture%20supply"));
     assert.equal(options.headers.Authorization, "Bearer fixture-token");
     return Response.json({ bills });
   });
-  assert.deepEqual((await listBills("fixture-token", "fixture supply")).bills, bills);
-  assert.deepEqual(filterBills(bills, "bolletetta mar", ""), [bills[0]]);
-  assert.deepEqual(filterBills(bills, "roma", "2025"), [bills[1]]);
+  assert.deepEqual((await listBills("fixture-token", "fixture supply", () => true)).bills, bills);
+  assert.deepEqual(filterBills(bills, "bolletetta 2026-03", ""), [bills[0]]);
+  assert.deepEqual(filterBills(bills, "dicembre", "2025"), [bills[1]]);
   assert.deepEqual(filterBills(bills, "456", ""), [bills[1]]);
   assert.equal(billYear(bills[1]), "2025");
-  assert.equal(billPdfUrl(bills[0].fileUrl), bills[0].fileUrl);
-  assert.equal(billPdfUrl("https://user:pass@bills.example/123.pdf"), null);
-  assert.equal(billPdfUrl("javascript:void(0)"), null);
+  assert.equal(billTitle(bills[0]), "Bolletta · 1° trimestre 2026");
+  assert.equal(billTitle(bills[1]), "Bolletta · dicembre 2025");
+
+  const pdf = new TextEncoder().encode("%PDF-fixture");
+  let downloadCount = 0;
+  context.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.ok(url.endsWith("/api/portal/self-readings/bill-pdf?supplyId=fixture+supply&source=generated&documentId=456"));
+    assert.equal(options.headers.Authorization, "Bearer fixture-token");
+    assert.equal(options.redirect, "error");
+    return new Response(++downloadCount === 1 ? pdf : "<html>Not a PDF</html>", { headers: { "Content-Type": "application/pdf" } });
+  });
+  const { signal } = new AbortController();
+  assert.deepEqual(await downloadBill("fixture-token", "fixture supply", bills[1], signal), pdf);
+  await assert.rejects(downloadBill("fixture-token", "fixture supply", bills[1], signal), /non è un PDF/);
 });
