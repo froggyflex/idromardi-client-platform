@@ -1,7 +1,7 @@
 import { SymbolView } from "expo-symbols";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import MeterCamera from "./MeterCamera";
 import MeterPhotoViewer from "./MeterPhotoViewer";
@@ -15,8 +15,9 @@ export default function ReadingPhotoModal({ initialPhoto, onClose, onAttach }: {
 }) {
   const [photo, setPhoto] = useState(initialPhoto ? readingPhotoPreview(initialPhoto) : null);
   const [capturedAt, setCapturedAt] = useState(initialPhoto?.capturedAt ?? "");
-  const [stage, setStage] = useState<"camera" | "review" | "zoom">(initialPhoto ? "review" : "camera");
+  const [stage, setStage] = useState<"camera" | "review">(initialPhoto ? "review" : "camera");
   const [busy, setBusy] = useState(false);
+  const [zooming, setZooming] = useState(false);
   const [error, setError] = useState("");
   const temporary = useRef<string | null>(null);
   const active = useRef(false);
@@ -66,15 +67,11 @@ export default function ReadingPhotoModal({ initialPhoto, onClose, onAttach }: {
         replace(result);
         setCapturedAt(new Date().toISOString());
         setStage("review");
-      }} /> : stage === "zoom" ? <MeterPhotoViewer photo={photo} onClose={back} /> :
-        <ScrollView contentContainerStyle={styles.content}>
+      }} /> :
+        <ScrollView scrollEnabled={!zooming} contentContainerStyle={styles.content}>
           <Text accessibilityRole="header" style={styles.title}>Foto contatore</Text>
-          <Text style={styles.copy}>Controlla che le cifre del contatore siano leggibili.</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Ingrandisci foto" style={styles.preview} disabled={busy}
-            onPress={() => setStage("zoom")}>
-            <Image source={{ uri: photo.uri }} resizeMode="contain" style={styles.image} />
-            <Text style={styles.zoom}>Ingrandisci foto</Text>
-          </Pressable>
+          <Text style={styles.copy}>Controlla le cifre. Allarga due dita per ingrandire la foto.</Text>
+          <MeterPhotoViewer key={photo.uri} photo={photo} style={styles.preview} onInteractingChange={setZooming} />
           <View style={styles.row}>
             <Pressable accessibilityRole="button" accessibilityLabel="Ripeti foto" style={styles.tool} disabled={busy}
               onPress={() => { setError(""); setStage("camera"); }}>
@@ -100,11 +97,9 @@ export default function ReadingPhotoModal({ initialPhoto, onClose, onAttach }: {
 
 const styles = StyleSheet.create({
   shell: { flex: 1, backgroundColor: "#f5f7fb" }, dark: { backgroundColor: "#0f172a" },
-  content: { padding: 20, gap: 12, maxWidth: 660, width: "100%", alignSelf: "center" },
+  content: { flexGrow: 1, padding: 16, gap: 10, maxWidth: 660, width: "100%", alignSelf: "center" },
   title: { color: "#162445", fontSize: 24, fontWeight: "800" }, copy: { color: "#465571", fontSize: 15 },
-  preview: { height: 270, backgroundColor: "#111827", borderRadius: 12, overflow: "hidden" },
-  image: { width: "100%", height: "100%" },
-  zoom: { position: "absolute", bottom: 10, right: 10, color: "white", backgroundColor: "#162445", padding: 8, borderRadius: 8 },
+  preview: { flex: 1, minHeight: 200, borderRadius: 12 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   tool: { minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: 10,
     borderRadius: 9, backgroundColor: "white", borderWidth: 1, borderColor: "#a8b6ce" },

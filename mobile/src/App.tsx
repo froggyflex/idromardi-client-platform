@@ -12,6 +12,8 @@ import { ApiError, changePassword, listHistory, listSupplies, logIn, sendReading
   type ReadingSummary, type Session, type Submit, type Supply } from "./api";
 import { dateTime, formatDate, number, parseReading, periodName } from "./reading";
 import { HistoryReceipt, HistorySummary, statusLabel } from "./HistorySummary";
+import BillDocuments from "./BillDocuments";
+import MeterPhotoViewer from "./MeterPhotoViewer";
 import ReadingPhotoModal from "./ReadingPhotoModal";
 import { ReadingPhotoUnavailable, loadReadingPhoto, persistReadingPhoto, readingPhotoPreview, removeReadingPhoto,
   type SavedPhoto } from "./reading-photos";
@@ -26,10 +28,10 @@ const availabilityLabel = {
 };
 const tabs = [
   { key: "home", label: "Lettura", icon: { ios: "drop", android: "water_drop" } },
-  { key: "history", label: "Storico", icon: { ios: "clock", android: "schedule" } },
+  { key: "history", label: "Dettagli", icon: { ios: "list.bullet.rectangle", android: "receipt_long" } },
   { key: "account", label: "Profilo", icon: { ios: "person", android: "person" } },
 ] as const;
-const heading = { home: "Autolettura", entry: "Invia autolettura", history: "Storico", account: "Profilo" };
+const heading = { home: "Autolettura", entry: "Invia autolettura", history: "Dettagli", account: "Profilo" };
 type Screen = "home" | "entry" | "history" | "account";
 type Pending = { accountId: string; payload: Submit };
 type Draft = { accountId: string; supplyId: string; period: string; input: string; photo?: SavedPhoto };
@@ -102,9 +104,11 @@ function Workspace() {
   const [accountId, setAccountId] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [screen, setScreen] = useState<Screen>("home");
+  const [detailTab, setDetailTab] = useState<"readings" | "bills">("readings");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [photoOpen, setPhotoOpen] = useState("");
+  const [zoomingPhoto, setZoomingPhoto] = useState(false);
   const [records, setRecords] = useState<Receipt[] | null>(null);
   const [summary, setSummary] = useState<ReadingSummary | undefined>();
   const [selectingSupply, setSelectingSupply] = useState(false);
@@ -151,7 +155,7 @@ function Workspace() {
     return SecureStore.deleteItemAsync(SESSION, keychain);
   }, []);
 
-  const showError = useCallback(async (failure: unknown, current: Session, report = setError) => {
+  const showError = useCallback(async (failure: unknown, current: Session, report: (message: string) => void = setError) => {
     if (active.current !== current) return;
     const message = failure instanceof Error ? failure.message : "Operazione non riuscita. Riprova.";
     if (failure instanceof ApiError && (failure.status === 401 || failure.code === "PASSWORD_CHANGE_REQUIRED")) {
@@ -217,7 +221,7 @@ function Workspace() {
       if (generation === historyLoad.current) setHistoryBusy(false);
     }
   }, [showError]);
-  const historySupply = screen === "history" ? supply?.id : undefined;
+  const historySupply = screen === "history" && detailTab === "readings" ? supply?.id : undefined;
   useEffect(() => {
     if (session && historySupply) void loadHistory(session, historySupply);
     return () => { historyLoad.current++; };
@@ -257,6 +261,7 @@ function Workspace() {
   const navigate = useCallback((next: Screen) => {
     if (next === screen) return;
     setError(""); setSuccess(null); setRecords(null); setSummary(undefined); setNextOffset(null);
+    setDetailTab("readings"); setHistoryBusy(false);
     setSelectingSupply(false); setPhotoOpen(""); setScreen(next);
   }, [screen]);
 
@@ -305,14 +310,17 @@ function Workspace() {
     } catch (failure) {
       const missingPhoto = failure instanceof ReadingPhotoUnavailable;
       const conflict = failure instanceof ApiError && failure.status === 409;
-      const invalidPhoto = payload.photo && failure instanceof ApiError && ["INVALID_PHOTO_DATE", "PHOTO_TOO_LARGE", "INVALID_PHOTO"].includes(failure.code ?? "");
-      if (missingPhoto || conflict || invalidPhoto) {
+      const photoRequired = failure instanceof ApiError && failure.code === "PHOTO_REQUIRED";
+      const invalidPhoto = failure instanceof ApiError && ["INVALID_PHOTO_DATE", "PHOTO_TOO_LARGE", "INVALID_PHOTO"].includes(failure.code ?? "");
+      const needsPhoto = missingPhoto || photoRequired || invalidPhoto;
+      if (needsPhoto || conflict) {
         setPending(null);
         if (draft?.photo?.reference !== payload.photo?.reference) removeReadingPhoto(draft?.photo?.reference);
-        if (missingPhoto) removeReadingPhoto(payload.photo?.reference);
+        if (needsPhoto) removeReadingPhoto(payload.photo?.reference);
         setDraft({ accountId, supplyId: payload.supplyId, period: payload.period ?? entryPeriod, input: String(payload.value),
-          photo: missingPhoto ? undefined : payload.photo });
+          photo: needsPhoto ? undefined : payload.photo });
         await SecureStore.deleteItemAsync(key, keychain).catch(() => {});
+        if (photoRequired && supply?.availability === "OPEN") navigate("entry");
         if (conflict) await refreshSupplies(session);
       }
       await showError(failure, session);
@@ -323,11 +331,12 @@ function Workspace() {
     if (!supply || sending.current || anotherPending) return;
     if (retry) { void submit(retry); return; }
     if (!supply.context || supply.availability !== "OPEN") return;
+    if (!currentDraft?.photo) { setError("Scatta e allega una foto del contatore."); return; }
     const value = parseReading(typed);
     if (value === null) { setError("Inserisci solo le cifre intere dei m³, comprese tra 0 e 4294967295."); return; }
-    const payload = { supplyId: supply.id, value, context: supply.context, submissionId: randomUUID(), period: entryPeriod, photo: currentDraft?.photo };
+    const payload = { supplyId: supply.id, value, context: supply.context, submissionId: randomUUID(), period: entryPeriod, photo: currentDraft.photo };
     Keyboard.dismiss();
-    Alert.alert("Conferma autolettura", `${supply.address || supply.condominio}\n${meterName(supply)}\nPeriodo ${entryPeriod}\n${number.format(value)} m³${payload.photo ? " · Foto allegata" : ""}`, [
+    Alert.alert("Conferma autolettura", `${supply.address || supply.condominio}\n${meterName(supply)}\nPeriodo ${entryPeriod}\n${number.format(value)} m³ · Foto allegata`, [
       { text: "Modifica", style: "cancel" },
       { text: "Conferma invio", onPress: () => void submit(payload) },
     ]);
@@ -386,7 +395,7 @@ function Workspace() {
       </View>}
       <Text accessibilityRole="header" style={styles.headerTitle}>{heading[screen]}</Text>
     </View>
-    <ScrollView key={screen} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+    <ScrollView key={screen} scrollEnabled={!zoomingPhoto} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       {visibleError && <Notice error>{visibleError}</Notice>}
       {screen === "account" ? <>
         <View style={styles.card}><Text style={styles.cardTitle}>Numero utenza di accesso</Text><Text style={styles.text}>{session.accessIdentifier}</Text></View>
@@ -442,7 +451,7 @@ function Workspace() {
           {screen === "entry" && <>
             <View style={[styles.card, styles.selected]}><Meter supply={supply} /></View>
             <View style={styles.previous}>
-              <Text style={styles.label}>Ultima lettura ufficiale</Text>
+              <Text style={styles.label}>Ultima lettura</Text>
               {supply.previous ? <>
                 <Text style={styles.previousValue}>{number.format(supply.previous.value)} m³</Text>
                 {supply.previous.date && <Text style={styles.secondary}>{formatDate(supply.previous.date)}</Text>}
@@ -459,14 +468,17 @@ function Workspace() {
             <Text style={styles.secondary}>Inserisci solo le cifre intere in metri cubi.</Text>
             {retry ? <Notice>{retry.photo ? "Lettura e foto salvate sul dispositivo." : "Lettura salvata sul dispositivo."} Riprova lo stesso invio per ricevere la conferma.</Notice>
               : supply.availability === "OPEN" && <View style={styles.card}>
-                <Text accessibilityRole="header" style={styles.cardTitle}>Foto del contatore</Text>
+                <View style={styles.photoHeading}>
+                  <Text accessibilityRole="header" style={styles.cardTitle}>Foto del contatore</Text>
+                  <Text style={styles.required}>Obbligatoria</Text>
+                </View>
                 {currentDraft?.photo ? <>
-                  <Image accessibilityLabel="Foto del contatore allegata" source={{ uri: readingPhotoPreview(currentDraft.photo).uri }}
-                    resizeMode="contain" style={styles.photoPreview} />
-                  <Button label="Controlla o ripeti foto" disabled={busy} action={() => setPhotoOpen(cameraKey)} />
+                  <MeterPhotoViewer key={currentDraft.photo.reference} photo={readingPhotoPreview(currentDraft.photo)} onInteractingChange={setZoomingPhoto}
+                    style={[styles.photoPreview, { aspectRatio: Math.max(0.7, Math.min(2, currentDraft.photo.width / currentDraft.photo.height)) }]} />
+                  <Button label="Ripeti o ruota foto" disabled={busy} action={() => setPhotoOpen(cameraKey)} />
                   <Button label="Rimuovi foto" disabled={busy} action={() => updateDraft(typed)} />
                 </> : <>
-                  <Text style={styles.secondary}>Facoltativa. Inquadra le cifre del contatore.</Text>
+                  <Text style={styles.secondary}>Inquadra le cifre del contatore e scatta una foto per continuare.</Text>
                   <Button label="Scatta foto" disabled={busy} action={() => { Keyboard.dismiss(); setPhotoOpen(cameraKey); }} />
                 </>}
               </View>}
@@ -474,7 +486,16 @@ function Workspace() {
             <ReadingSchedule supply={supply} />
           </>}
           {screen === "history" && <>
-            {historyBusy && <ActivityIndicator accessibilityLabel="Caricamento dello storico" />}
+            <View accessibilityRole="tablist" accessibilityLabel="Dettagli utenza" style={styles.detailTabs}>
+              {([{ id: "readings", label: "Letture" }, { id: "bills", label: "Bollette" }] as const).map(item =>
+                <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected: detailTab === item.id }}
+                  style={[styles.detailTab, detailTab === item.id && styles.detailTabSelected]}
+                  onPress={() => { if (detailTab !== item.id) { setError(""); setHistoryBusy(false); setDetailTab(item.id); } }}>
+                  <Text style={styles.label}>{item.label}</Text>
+                </Pressable>)}
+            </View>
+            {detailTab === "bills" ? <BillDocuments key={supply.id} session={session} supplyId={supply.id} onError={showError} /> : <>
+            {historyBusy && <ActivityIndicator accessibilityLabel="Caricamento letture" />}
             {summary && <HistorySummary summary={summary} />}
             {records !== null && <Text accessibilityRole="header" style={styles.cardTitle}>Autoletture inviate</Text>}
             {records?.length === 0 && <Notice>Nessuna autolettura inviata per questa utenza.</Notice>}
@@ -485,9 +506,10 @@ function Workspace() {
             </View>)}
             {nextOffset !== null && <Button label="Carica altre letture" disabled={historyBusy}
               action={() => void loadHistory(session, supply.id, nextOffset)} />}
+            </>}
           </>}
         </>}
-        {screen !== "entry" && <Button label="Aggiorna" disabled={refreshing || historyBusy || busy} action={() => {
+        {screen !== "entry" && (screen !== "history" || detailTab !== "bills") && <Button label="Aggiorna" disabled={refreshing || historyBusy || busy} action={() => {
           setError("");
           void refreshSupplies(session);
           if (historySupply) void loadHistory(session, historySupply);
@@ -496,7 +518,7 @@ function Workspace() {
     </ScrollView>
     {(screen === "home" || screen === "entry") && (canSend || retry) && <View style={styles.action}>
       <Button primary label={busy ? "Invio in corso…" : retry ? "Riprova invio" : screen === "home" ? "Invia autolettura" : "Rivedi e conferma"}
-        disabled={busy || (!retry && screen === "entry" && !typed.trim())}
+        disabled={busy || (!retry && screen === "entry" && (!typed.trim() || !currentDraft?.photo))}
         action={screen === "home" && !retry ? () => navigate("entry") : confirmReading} />
     </View>}
     {screen !== "entry" && <View accessibilityRole="tablist" style={styles.navigation}>
@@ -555,7 +577,12 @@ const styles = StyleSheet.create({
   success: { flexDirection: "row", alignItems: "center", gap: 12, borderWidth: 1, borderColor: "#8dc7a1",
     borderRadius: 14, padding: 15, backgroundColor: "#e5f5e9" },
   successTitle: { color: "#14532d", fontWeight: "800", fontSize: 19 },
-  photoPreview: { width: "100%", height: 140, borderRadius: 8, backgroundColor: "#162445" },
+  photoHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 5, marginBottom: 5 },
+  required: { color: "#85162c", fontSize: 13, fontWeight: "700" },
+  photoPreview: { width: "100%", borderRadius: 8, marginBottom: 4 },
+  detailTabs: { flexDirection: "row", gap: 3, backgroundColor: "#e5ebf5", borderRadius: 12, padding: 4 },
+  detailTab: { flex: 1, minHeight: 44, padding: 6, alignItems: "center", justifyContent: "center", borderRadius: 8 },
+  detailTabSelected: { backgroundColor: "white" },
   button: { minHeight: 50, alignItems: "center", justifyContent: "center", paddingHorizontal: 16, paddingVertical: 10,
     borderRadius: 11, borderColor: "#a8b6ce", borderWidth: 1, backgroundColor: "white" },
   buttonPrimary: { borderColor: red, backgroundColor: red },
