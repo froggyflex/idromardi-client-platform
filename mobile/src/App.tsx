@@ -94,6 +94,7 @@ function Workspace() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
+  const [suppliesError, setSuppliesError] = useState("");
   const [success, setSuccess] = useState<Receipt | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -124,6 +125,7 @@ function Workspace() {
   const typed = retry ? String(retry.value) : currentDraft?.input ?? "";
   const anotherPending = Boolean(pending && pending.accountId === accountId && !retry);
   const canSend = supply?.availability === "OPEN" && Boolean(supply.context) && !anotherPending;
+  const visibleError = error || (screen === "account" ? "" : suppliesError);
 
   useEffect(() => {
     let activeRead = true;
@@ -144,26 +146,28 @@ function Workspace() {
     setSession(null); setAccountId(""); setSupplies(null); setSelectedId(""); setScreen("home"); setRecords(null); setSuccess(null);
     setSummary(undefined); setSelectingSupply(false); setPasswordVisible(false);
     setPending(null); setPhotoOpen(""); setHistoryBusy(false); setRefreshing(false);
+    setSuppliesError("");
     setError(message);
     return SecureStore.deleteItemAsync(SESSION, keychain);
   }, []);
 
-  const showError = useCallback(async (failure: unknown, current: Session) => {
+  const showError = useCallback(async (failure: unknown, current: Session, report = setError) => {
     if (active.current !== current) return;
     const message = failure instanceof Error ? failure.message : "Operazione non riuscita. Riprova.";
     if (failure instanceof ApiError && (failure.status === 401 || failure.code === "PASSWORD_CHANGE_REQUIRED")) {
       await sessionExpired(failure.status === 401 ? "Sessione scaduta. Accedi di nuovo per continuare." : message).catch(() => {});
     } else {
-      setError(message);
+      report(message);
     }
   }, [sessionExpired]);
 
   const refreshSupplies = useCallback(async (current: Session) => {
     const generation = ++suppliesLoad.current;
     const isCurrent = () => active.current === current && generation === suppliesLoad.current;
+    setSuppliesError("");
     setRefreshing(true);
     try {
-      const result = await listSupplies(current.token);
+      const result = await listSupplies(current.token, isCurrent);
       if (!isCurrent()) return;
       let pendingSupplyId = "";
       if (pendingAccount.current !== result.accountId) {
@@ -184,7 +188,7 @@ function Workspace() {
       setSupplies(result.supplies);
       setSelectedId(previous => result.supplies.some(item => item.id === previous) ? previous
         : pendingSupplyId || (result.supplies.find(item => item.availability === "OPEN") ?? result.supplies[0])?.id || "");
-    } catch (failure) { if (isCurrent()) await showError(failure, current); }
+    } catch (failure) { if (isCurrent()) await showError(failure, current, setSuppliesError); }
     finally { if (isCurrent()) setRefreshing(false); }
   }, [showError]);
 
@@ -199,10 +203,11 @@ function Workspace() {
 
   const loadHistory = useCallback(async (current: Session, supplyId: string, offset = 0) => {
     const generation = ++historyLoad.current;
+    const isCurrent = () => active.current === current && generation === historyLoad.current;
     setHistoryBusy(true);
     try {
-      const page = await listHistory(current.token, supplyId, offset);
-      if (active.current !== current || generation !== historyLoad.current) return;
+      const page = await listHistory(current.token, supplyId, offset, isCurrent);
+      if (!isCurrent()) return;
       setRecords(previous => offset ? [...previous ?? [], ...page.readings] : page.readings);
       if (offset === 0) setSummary(page.summary);
       setNextOffset(page.nextOffset);
@@ -382,7 +387,7 @@ function Workspace() {
       <Text accessibilityRole="header" style={styles.headerTitle}>{heading[screen]}</Text>
     </View>
     <ScrollView key={screen} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-      {error && <Notice error>{error}</Notice>}
+      {visibleError && <Notice error>{visibleError}</Notice>}
       {screen === "account" ? <>
         <View style={styles.card}><Text style={styles.cardTitle}>Numero utenza di accesso</Text><Text style={styles.text}>{session.accessIdentifier}</Text></View>
         <Button label="Apri il portale clienti" action={() => void openPortal("/")} />
@@ -392,7 +397,10 @@ function Workspace() {
           void sessionExpired("").catch(() => setError("Impossibile cancellare la sessione dal dispositivo."));
         }} />
       </> : <>
-        {refreshing && supplies === null && <ActivityIndicator accessibilityLabel="Caricamento utenze" />}
+        {refreshing && supplies === null && <View style={styles.meter}>
+          <ActivityIndicator />
+          <Text style={styles.secondary} accessibilityLiveRegion="polite">Caricamento delle utenze…</Text>
+        </View>}
         {supplies?.length === 0 && <Notice>Nessuna utenza attiva associata a questo account.</Notice>}
         {screen === "history" && success && success.supplyId === supply?.id && <View style={styles.success} accessibilityLiveRegion="polite">
           <SymbolView name={{ ios: "checkmark.circle.fill", android: "check_circle" }} tintColor="#166534" size={27} />

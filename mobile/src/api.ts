@@ -60,11 +60,30 @@ async function request<T>(path: string, token?: string, body?: object, timeout =
   } finally { clearTimeout(timer); }
 }
 
+async function requestReadingData<T>(path: string, token: string, isCurrent: () => boolean): Promise<T> {
+  const deadline = Date.now() + 75_000;
+  let delay = 1_500;
+  while (true) {
+    try {
+      return await request<T>(path, token, undefined, Math.max(1, Math.min(15_000, deadline - Date.now())));
+    } catch (error) {
+      // The portal can respond before the downstream service finishes starting.
+      const retryable = error instanceof ApiError && (error.status === 502 || error.status === 504 ||
+        (error.status === 503 && (!error.code || error.code === "RETRY_READINGS")));
+      if (!retryable || !isCurrent() || Date.now() + delay >= deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (!isCurrent() || Date.now() >= deadline) throw error;
+      delay = Math.min(delay * 2, 12_000);
+    }
+  }
+}
+
 const root = "/api/portal/self-readings";
 export const logIn = (numeroUtenza: string, password: string) => request<Session>("/api/auth/login", undefined, { numeroUtenza, password });
 export const changePassword = (numeroUtenza: string, currentPassword: string, newPassword: string) =>
   request<Session>("/api/auth/change-temporary-password", undefined, { numeroUtenza, currentPassword, newPassword });
-export const listSupplies = (token: string) => request<{ accountId: string; supplies: Supply[] }>(root + "/supplies?period=platform", token);
+export const listSupplies = (token: string, isCurrent: () => boolean) =>
+  requestReadingData<{ accountId: string; supplies: Supply[] }>(root + "/supplies?period=platform", token, isCurrent);
 export async function sendReading(token: string, payload: Submit, photo?: { jpeg: string; capturedAt: string }): Promise<Receipt> {
   if (payload.photo && !photo) throw new Error("Foto da inviare non disponibile.");
   const { supplyId, value, context, submissionId } = payload;
@@ -79,6 +98,6 @@ export async function sendReading(token: string, payload: Submit, photo?: { jpeg
   }
   return receipt;
 }
-export const listHistory = (token: string, supplyId: string, offset = 0) =>
-  request<{ readings: Receipt[]; nextOffset: number | null; summary?: ReadingSummary }>(
-    root + "/history?supplyId=" + encodeURIComponent(supplyId) + "&offset=" + offset, token);
+export const listHistory = (token: string, supplyId: string, offset: number, isCurrent: () => boolean) =>
+  requestReadingData<{ readings: Receipt[]; nextOffset: number | null; summary?: ReadingSummary }>(
+    root + "/history?supplyId=" + encodeURIComponent(supplyId) + "&offset=" + offset, token, isCurrent);
