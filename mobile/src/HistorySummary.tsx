@@ -7,15 +7,8 @@ const readingStates: Record<string, string> = { X: "Presunta", Y: "Contatore ill
 
 export function HistorySummary({ summary }: { summary: ReadingSummary }) {
   return <>
-    <View style={styles.summary}>
-      <Text accessibilityRole="header" style={styles.title}>Consumo medio per periodo</Text>
-      {summary.average === null ? <Text style={styles.secondary}>Servono due letture confrontabili per calcolare il consumo.</Text> : <>
-        <Text style={styles.average}>{number.format(summary.average)} m³</Text>
-        <Text style={styles.secondary}>{summary.count === 1 ? "Da 1 periodo confrontabile" : `Da ${summary.count} periodi confrontabili`}</Text>
-      </>}
-    </View>
-    <Text accessibilityRole="header" style={styles.title}>Ultime 3 letture ufficiali</Text>
-    {summary.recent.length === 0 && <Text style={styles.secondary}>Nessuna lettura ufficiale disponibile.</Text>}
+    <Text accessibilityRole="header" style={styles.title}>Ultime letture</Text>
+    {summary.recent.length === 0 && <Text style={styles.secondary}>Nessuna lettura disponibile.</Text>}
     {summary.recent.map(reading => (
       <View key={reading.id} style={styles.card}>
         <View style={styles.row}>
@@ -43,9 +36,7 @@ export function HistoryReceipt({ record }: { record: Receipt }) {
 }
 
 const styles = StyleSheet.create({
-  summary: { backgroundColor: "#eaf1fb", borderColor: "#cedaed", borderWidth: 1, borderRadius: 16, padding: 18, gap: 5 },
   title: { color: "#162445", fontSize: 18, fontWeight: "700" },
-  average: { color: "#162445", fontSize: 34, fontWeight: "800", fontVariant: ["tabular-nums"] },
   card: { backgroundColor: "white", borderWidth: 1, borderColor: "#d4ddec", borderRadius: 14, padding: 14, gap: 5 },
   row: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 6 },
   value: { color: "#162445", fontSize: 22, fontWeight: "800", fontVariant: ["tabular-nums"] },

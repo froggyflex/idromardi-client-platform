@@ -627,6 +627,27 @@ async function getBillDocumentsByUtenzeIds(utenzaIds) {
   return rows;
 }
 
+async function resolveBillDocuments(utenzaIds) {
+  const rows = await getBillDocumentsByUtenzeIds(utenzaIds);
+  return Promise.all(rows.map(async (row) => ({
+    ...row,
+    resolvedFileUrl: await resolveDocumentUrl(row),
+  })));
+}
+
+async function getPortalBillDocuments(accountGroupId, supplyId) {
+  const rows = await getRowsByAccountGroupId(accountGroupId);
+  if (!rows.some((row) => String(row.utenza_id) === supplyId)) return null;
+  return (await resolveBillDocuments([supplyId])).map(mapBillDocumentRow).map((document) => ({
+    id: String(document.id),
+    period: document.period,
+    periodKey: document.periodKey,
+    date: document.createdAt,
+    filename: document.filename,
+    fileUrl: document.fileUrl,
+  }));
+}
+
 async function getPortalDataByAccountGroupId(accountGroupId) {
   const rows = await getRowsByAccountGroupId(accountGroupId);
 
@@ -634,13 +655,7 @@ async function getPortalDataByAccountGroupId(accountGroupId) {
 
   const utenzaIds = rows.map((row) => row.utenza_id).filter(Boolean);
   const invoiceRows = await getInvoiceRowsByUtenzeIds(utenzaIds);
-  const billDocumentRows = await getBillDocumentsByUtenzeIds(utenzaIds);
-  const resolvedBillDocumentRows = await Promise.all(
-    billDocumentRows.map(async (row) => ({
-      ...row,
-      resolvedFileUrl: await resolveDocumentUrl(row),
-    }))
-  );
+  const resolvedBillDocumentRows = await resolveBillDocuments(utenzaIds);
 
   return buildPortalData(rows, invoiceRows, resolvedBillDocumentRows);
 }
@@ -744,6 +759,7 @@ module.exports = {
   getRowsByAccountGroupId,
   updatePortalProfile,
   getPortalDataByAccountGroupId,
+  getPortalBillDocuments,
   exportInvoicesByAccountGroupId,
   askPortalAssistant,
 };

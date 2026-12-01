@@ -18,6 +18,7 @@ export type OfficialReading = {
   id: string; value: number; readOn: string | null; state: string; period: Period; consumption: number | null;
 };
 export type ReadingSummary = { recent: OfficialReading[]; count: number; average: number | null };
+export type BillDocument = { id: string; period: string; periodKey: string | null; date: string | null; filename: string; fileUrl: string | null };
 export type Submit = { supplyId: string; value: number; context: string; submissionId: string; photo?: SavedPhoto; period?: string };
 
 export class ApiError extends Error {
@@ -101,3 +102,5 @@ export async function sendReading(token: string, payload: Submit, photo?: { jpeg
 export const listHistory = (token: string, supplyId: string, offset: number, isCurrent: () => boolean) =>
   requestReadingData<{ readings: Receipt[]; nextOffset: number | null; summary?: ReadingSummary }>(
     root + "/history?supplyId=" + encodeURIComponent(supplyId) + "&offset=" + offset, token, isCurrent);
+export const listBills = (token: string, supplyId: string) =>
+  request<{ bills: BillDocument[] }>("/api/portal/invoices/documents?supplyId=" + encodeURIComponent(supplyId), token);

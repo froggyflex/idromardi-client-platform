@@ -54,7 +54,8 @@ router.post("/submissions/with-photo", express.json({ limit: "3mb", inflate: fal
 })));
 router.use(express.json({ limit: "4kb" }));
 router.get("/supplies", relay("eligible", ({ query }) => ({ followPlatform: query.period === "platform" })));
-router.post("/submissions", relay("submit", readingInput));
+// A legacy photo-less request may only recover an existing receipt.
+router.post("/submissions", relay("submit", req => ({ ...readingInput(req), requirePhoto: true })));
 router.get("/history", relay("history", ({ query }) => ({ supplyId: query.supplyId, offset: query.offset })));
 
 // Do not return or log a JSON parser error's body, which can contain the photo.
