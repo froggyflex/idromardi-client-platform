@@ -1,6 +1,35 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sendReading } from "../src/api.ts";
+import { listHistory, listSupplies, sendReading } from "../src/api.ts";
+
+test("waits for the readings service to start while preserving real authorization errors", { timeout: 5000 }, async (context) => {
+  const original = process.env.EXPO_PUBLIC_PORTAL_API_URL;
+  process.env.EXPO_PUBLIC_PORTAL_API_URL = "https://portal-test.example.invalid";
+  context.after(() => {
+    if (original === undefined) delete process.env.EXPO_PUBLIC_PORTAL_API_URL;
+    else process.env.EXPO_PUBLIC_PORTAL_API_URL = original;
+  });
+  const calls = [];
+  const supplies = { accountId: "fixture-account", supplies: [] };
+  const warming = () => Response.json({ code: "RETRY_READINGS" }, { status: 503 });
+  context.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push(url);
+    if (url.includes("/history")) {
+      return Response.json({ code: "ACCOUNT_UNAVAILABLE" }, { status: 401 });
+    }
+    if (url.endsWith("/submissions")) return warming();
+    assert.ok(url.endsWith("/supplies?period=platform"));
+    assert.equal(options.method, "GET");
+    return calls.length === 2 ? Response.json(supplies) : warming();
+  });
+
+  assert.deepEqual(await listSupplies("fixture-token", () => true), supplies);
+  await assert.rejects(listSupplies("fixture-token", () => false), { status: 503, code: "RETRY_READINGS" });
+  await assert.rejects(listHistory("fixture-token", "fixture-supply", 0, () => true), { status: 401, code: "ACCOUNT_UNAVAILABLE" });
+  await assert.rejects(sendReading("fixture-token", { supplyId: "fixture-supply", submissionId: "fixture-id", context: "fixture", value: 321 }),
+    { status: 503, code: "RETRY_READINGS" });
+  assert.equal(calls.length, 5);
+});
 
 test("retries the same payload after connectivity loss and requires a matching server receipt", async (context) => {
   const original = process.env.EXPO_PUBLIC_PORTAL_API_URL;
