@@ -18,7 +18,7 @@ export type OfficialReading = {
   id: string; value: number; readOn: string | null; state: string; period: Period; consumption: number | null;
 };
 export type ReadingSummary = { recent: OfficialReading[]; count: number; average: number | null };
-export type BillDocument = { id: string; period: string; periodKey: string | null; date: string | null; filename: string; fileUrl: string | null };
+export type BillDocument = { id: string; source: "generated" | "legacy"; period: string; periodKey: string | null; date: string | null; filename: string };
 export type Submit = { supplyId: string; value: number; context: string; submissionId: string; photo?: SavedPhoto; period?: string };
 
 export class ApiError extends Error {
@@ -102,5 +102,22 @@ export async function sendReading(token: string, payload: Submit, photo?: { jpeg
 export const listHistory = (token: string, supplyId: string, offset: number, isCurrent: () => boolean) =>
   requestReadingData<{ readings: Receipt[]; nextOffset: number | null; summary?: ReadingSummary }>(
     root + "/history?supplyId=" + encodeURIComponent(supplyId) + "&offset=" + offset, token, isCurrent);
-export const listBills = (token: string, supplyId: string) =>
-  request<{ bills: BillDocument[] }>("/api/portal/invoices/documents?supplyId=" + encodeURIComponent(supplyId), token);
+export const listBills = (token: string, supplyId: string, isCurrent: () => boolean) =>
+  requestReadingData<{ bills: BillDocument[] }>(root + "/bills?supplyId=" + encodeURIComponent(supplyId), token, isCurrent);
+
+export async function downloadBill(token: string, supplyId: string, bill: BillDocument, signal: AbortSignal) {
+  const query = new URLSearchParams({ supplyId, source: bill.source, documentId: bill.id });
+  const url = `${apiBase()}${root}/bill-pdf?${query}`;
+  const response = await fetch(url, { signal, redirect: "error", headers: { Accept: "application/pdf", Authorization: `Bearer ${token}` } })
+    .catch(() => { throw new Error("Impossibile scaricare il PDF. Controlla la connessione e riprova."); });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new ApiError(data?.message || "Impossibile caricare il PDF. Riprova.", response.status, data?.code);
+  }
+  if (!response.headers.get("content-type")?.startsWith("application/pdf")) throw new Error("Il file ricevuto non è un PDF leggibile.");
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length > 10 * 1024 * 1024 || String.fromCharCode(...bytes.slice(0, 5)) !== "%PDF-") {
+    throw new Error("Il file ricevuto non è un PDF leggibile.");
+  }
+  return bytes;
+}

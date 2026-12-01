@@ -23,6 +23,8 @@
     "expo-symbols": "~57.0.3",
     "react": "19.2.3",
     "react-native": "0.86.3",
+    "react-native-blob-util": "0.24.9",
+    "react-native-pdf": "7.0.5",
     "react-native-safe-area-context": "~5.7.0"
   },
   "devDependencies": {
