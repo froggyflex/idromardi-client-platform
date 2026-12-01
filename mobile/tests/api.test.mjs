@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listHistory, listSupplies, sendReading } from "../src/api.ts";
+import { listBills, listHistory, listSupplies, sendReading } from "../src/api.ts";
+import { billPdfUrl, billYear, filterBills } from "../src/bills.ts";
 
 test("waits for the readings service to start while preserving real authorization errors", { timeout: 5000 }, async (context) => {
   const original = process.env.EXPO_PUBLIC_PORTAL_API_URL;
@@ -73,4 +74,30 @@ test("sends a photo without local file metadata and waits for attachment confirm
   await assert.rejects(sendReading("fixture-token", payload), /Foto da inviare non disponibile/);
   await assert.rejects(sendReading("fixture-token", payload, photo), /Conferma di ricezione non disponibile/);
   assert.deepEqual(await sendReading("fixture-token", payload, photo), { ...record, hasPhoto: true });
+});
+
+test("fetches issued bills for the selected supply and searches by words, period and year", async (context) => {
+  const original = process.env.EXPO_PUBLIC_PORTAL_API_URL;
+  process.env.EXPO_PUBLIC_PORTAL_API_URL = "https://portal-test.example.invalid";
+  context.after(() => {
+    if (original === undefined) delete process.env.EXPO_PUBLIC_PORTAL_API_URL;
+    else process.env.EXPO_PUBLIC_PORTAL_API_URL = original;
+  });
+  const bills = [
+    { id: "123", periodKey: "2026_03", period: "1° trimestre 2026", filename: "Bolletètta Roma.pdf", date: "15 mar 2026", fileUrl: "https://bills.example/123.pdf" },
+    { id: "456", periodKey: "2025_12", period: "4° trimestre 2025", filename: "Bolletta Roma.pdf", date: "08 gen 2026", fileUrl: null },
+  ];
+  context.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.ok(url.endsWith("/api/portal/invoices/documents?supplyId=fixture%20supply"));
+    assert.equal(options.headers.Authorization, "Bearer fixture-token");
+    return Response.json({ bills });
+  });
+  assert.deepEqual((await listBills("fixture-token", "fixture supply")).bills, bills);
+  assert.deepEqual(filterBills(bills, "bolletetta mar", ""), [bills[0]]);
+  assert.deepEqual(filterBills(bills, "roma", "2025"), [bills[1]]);
+  assert.deepEqual(filterBills(bills, "456", ""), [bills[1]]);
+  assert.equal(billYear(bills[1]), "2025");
+  assert.equal(billPdfUrl(bills[0].fileUrl), bills[0].fileUrl);
+  assert.equal(billPdfUrl("https://user:pass@bills.example/123.pdf"), null);
+  assert.equal(billPdfUrl("javascript:void(0)"), null);
 });

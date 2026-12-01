@@ -107,18 +107,11 @@ export default function MeterCamera({ onCapture, onCancel }: {
       </View>
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       <View style={styles.controls}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Riduci zoom" disabled={!canCapture || zoom === 0}
-          onPress={() => adjustZoom(zoomValue.current - 0.08)} style={[styles.zoomButton, (!canCapture || zoom === 0) && styles.disabled]}>
-          <SymbolView name={{ ios: 'minus', android: 'remove', web: 'remove' }} size={22} tintColor="#fff" />
-        </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Scatta foto" disabled={!canCapture} onPress={() => void takePhoto()}
           style={[styles.shutter, !canCapture && !busy && styles.disabled]}>
           {busy ? <ActivityIndicator color="#fff" /> : <View style={styles.shutterCenter} />}
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Aumenta zoom" disabled={!canCapture || zoom === 1}
-          onPress={() => adjustZoom(zoomValue.current + 0.08)} style={[styles.zoomButton, (!canCapture || zoom === 1) && styles.disabled]}>
-          <SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} size={22} tintColor="#fff" />
-        </Pressable>
+        <Text style={styles.zoomHint}>Allarga o avvicina due dita per lo zoom.</Text>
       </View>
     </> : <View style={styles.permission}>
       {!permission ? <ActivityIndicator color="#fff" /> : <>
@@ -142,8 +135,8 @@ const styles = StyleSheet.create({
   title: { color: '#fff', fontSize: 18, fontWeight: '700' },
   preview: { flex: 1, justifyContent: 'center', backgroundColor: '#000' },
   cameraLoading: { alignSelf: 'center' },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28, paddingVertical: 18 },
-  zoomButton: { width: 48, height: 48, borderRadius: 24, justifyContent: 'center', alignItems: 'center', backgroundColor: '#334155' },
+  controls: { alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 14, paddingHorizontal: 12 },
+  zoomHint: { color: '#e2e8f0', fontSize: 13, textAlign: 'center' },
   shutter: { width: 66, height: 66, borderRadius: 33, borderWidth: 3, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   shutterCenter: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#fff' },
   disabled: { opacity: 0.4 },

@@ -1,6 +1,6 @@
 # Idromardi Autolettura
 
-Standalone customer app for Android and iPhone. Customers sign in with their portal credentials, check the reading windows for their meters, and send readings with optional meter photos to the Idromardi staff review queue. See `docs/customer-self-readings.md` in `idromardi-v2` for the database migration and API deployment order.
+Standalone customer app for Android and iPhone. Customers sign in with their portal credentials, check the reading windows for their meters, and send readings with a required meter photo to the Idromardi staff review queue. They can look up readings and issued bills for each supply in **Dettagli**. See `docs/customer-self-readings.md` in `idromardi-v2` for the API deployment order.
 
 ## Windows
 
