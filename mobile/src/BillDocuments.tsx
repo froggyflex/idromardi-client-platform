@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Animated, Modal, PanResponder, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Directory, File, Paths } from "expo-file-system";
 import { randomUUID } from "expo-crypto";
@@ -12,6 +12,46 @@ import { formatDate } from "./reading";
 const pageSize = 10;
 function removePreview(directory: Directory | null) {
   try { if (directory?.exists) directory.delete(); } catch { /* The system can also clear the private cache. */ }
+}
+
+function BillPreview({ uri, title, onClose }: { uri: string; title: string; onClose: () => void }) {
+  const [unreadable, setUnreadable] = useState(false);
+  const [offset] = useState(() => new Animated.Value(0));
+  const source = useMemo(() => ({ uri, cache: false }), [uri]);
+  const swipe = useMemo(() => {
+    const reset = () => Animated.spring(offset, { toValue: 0, overshootClamping: true, useNativeDriver: true }).start();
+    return PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (_, { dx, dy, numberActiveTouches }) =>
+        numberActiveTouches === 1 && dy > 12 && dy > Math.abs(dx),
+      onPanResponderGrant: () => offset.stopAnimation(),
+      onPanResponderMove: (_, { dy }) => offset.setValue(Math.max(0, dy)),
+      onPanResponderRelease: (_, { dx, dy, vy }) => {
+        if (dy > Math.abs(dx) && (dy >= 90 || (dy >= 45 && vy >= 0.7))) onClose();
+        else reset();
+      },
+      onPanResponderTerminate: reset,
+    });
+  }, [offset, onClose]);
+
+  return <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <View style={styles.preview}>
+      <Animated.View style={[styles.preview, { transform: [{ translateY: offset }] }]}>
+        <SafeAreaView style={styles.preview}>
+          <View style={styles.previewTop} {...swipe.panHandlers}>
+            <View accessible={false} style={styles.dragHandle} />
+            <View style={styles.previewHeader}>
+              <Text accessibilityRole="header" style={styles.previewTitle}>{title}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Chiudi PDF" style={styles.iconButton} onPress={onClose}>
+                <SymbolView name={{ ios: "xmark", android: "close", web: "close" }} size={22} tintColor="#162445" />
+              </Pressable>
+            </View>
+          </View>
+          {unreadable ? <Text style={styles.previewMessage} accessibilityRole="alert">Il PDF non è leggibile.</Text> :
+            <Pdf source={source} trustAllCerts={false} style={styles.preview} onError={() => setUnreadable(true)} />}
+        </SafeAreaView>
+      </Animated.View>
+    </View>
+  </Modal>;
 }
 
 export default function BillDocuments({ session, supplyId, onError }: {
@@ -29,7 +69,7 @@ export default function BillDocuments({ session, supplyId, onError }: {
   const [openError, setOpenError] = useState("");
   const [opening, setOpening] = useState("");
   const [preview, setPreview] = useState<{ uri: string; title: string } | null>(null);
-  const [previewError, setPreviewError] = useState(false);
+  const closePreview = useCallback(() => setPreview(null), []);
   const request = useRef<AbortController | null>(null);
   const previewDirectory = useRef<Directory | null>(null);
   useEffect(() => {
@@ -81,7 +121,6 @@ export default function BillDocuments({ session, supplyId, onError }: {
       const filename = title.replace(/[^\p{L}\p{N} .-]+/gu, "-").slice(0, 100).trim() + ".pdf";
       const file = new File(directory, filename);
       file.write(bytes);
-      setPreviewError(false);
       setPreview({ uri: file.uri, title });
     } catch (failure) {
       if (request.current === controller) {
@@ -147,18 +186,7 @@ export default function BillDocuments({ session, supplyId, onError }: {
         <Text style={styles.action}>Mostra altre bollette</Text>
       </Pressable>}
     </>}
-    {preview && <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={() => setPreview(null)}>
-      <SafeAreaView style={styles.preview}>
-        <View style={styles.previewHeader}>
-          <Text accessibilityRole="header" style={styles.previewTitle}>{preview.title}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Chiudi PDF" style={styles.iconButton} onPress={() => setPreview(null)}>
-            <SymbolView name={{ ios: "xmark", android: "close", web: "close" }} size={22} tintColor="#162445" />
-          </Pressable>
-        </View>
-        {previewError ? <Text style={styles.previewMessage} accessibilityRole="alert">Il PDF non è leggibile.</Text> :
-          <Pdf source={{ uri: preview.uri, cache: false }} trustAllCerts={false} style={styles.preview} onError={() => setPreviewError(true)} />}
-      </SafeAreaView>
-    </Modal>}
+    {preview && <BillPreview uri={preview.uri} title={preview.title} onClose={closePreview} />}
   </View>;
 }
 
@@ -181,7 +209,9 @@ const styles = StyleSheet.create({
   more: { minHeight: 44, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: "#d4ddec", borderRadius: 9, backgroundColor: "white" },
   action: { fontWeight: "700", color: "#162445", textAlign: "center" },
   preview: { flex: 1, backgroundColor: "#f4f6fb" },
-  previewHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingLeft: 16, paddingRight: 4, backgroundColor: "white" },
+  previewTop: { backgroundColor: "white", borderBottomWidth: 1, borderBottomColor: "#d4ddec", paddingTop: 8 },
+  dragHandle: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: "#8998b0" },
+  previewHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingLeft: 16, paddingRight: 4 },
   previewTitle: { flex: 1, color: "#162445", fontSize: 17, fontWeight: "700" },
   previewMessage: { padding: 18, color: "#9b253c", fontSize: 16 },
 });
