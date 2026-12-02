@@ -112,6 +112,36 @@ button, a { touch-action: manipulation; }
 .registration-cta strong { font-size: 15px; font-weight: 700; }
 .registration-cta small { margin-top: 3px; font-size: 11px; color: #71869b; font-weight: 450; }
 .registration-cta:hover { background: #e5f2f9; border-color: #9bc9df; }
+
+.administrator-entry {
+  margin-top: 16px;
+  padding: 14px 15px 4px;
+  border: 1px solid #dbe4ef;
+  border-radius: 14px;
+  background: #f6f8fc;
+}
+.administrator-entry h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: #1f2a44;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.administrator-entry h3 svg { flex-shrink: 0; color: #005fae; }
+.administrator-entry-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: #005fae;
+  font-size: 14px;
+  font-weight: 700;
+}
+.administrator-entry-link:hover { text-decoration: underline; }
+.administrator-entry-link:focus-visible { outline: 2px solid #005fae; outline-offset: 3px; }
+
 .registration-step { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 650; color: #29445d; margin: 4px 0; }
 .registration-step > span { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: #edf5fa; color: #087bad; font-size: 11px; }
 .password-input-wrap { position: relative; display: block; }

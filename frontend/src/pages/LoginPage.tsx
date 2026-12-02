@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, Droplets, KeyRound, ShieldCheck, UserRoundPlus } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, Droplets, KeyRound, ShieldCheck, UserRoundPlus } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';
 import { completePasswordReset, login, verifyPasswordResetIdentity } from '../services/api';
@@ -355,6 +355,16 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                   <span className="registration-cta-icon"><UserRoundPlus size={23} /></span>
                   <span><strong>Registrati</strong><small>Crea il tuo accesso al portale</small></span><ArrowRight size={19} />
                 </Link>
+                <section className="administrator-entry" aria-labelledby="administrator-entry-title">
+                  <h3 id="administrator-entry-title">
+                    <Building2 size={18} aria-hidden="true" />
+                    Amministratori di condominio
+                  </h3>
+                  <a className="administrator-entry-link" href="https://manage.idromardi.it/amministratore">
+                    Accedi all’area amministratore
+                    <ArrowRight size={17} aria-hidden="true" />
+                  </a>
+                </section>
               </>
             )}
           </div>
