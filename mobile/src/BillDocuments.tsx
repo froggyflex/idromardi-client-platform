@@ -87,7 +87,10 @@ export default function BillDocuments({ session, supplyId, onError }: {
   const [feedback, setFeedback] = useState<PdfFeedback | null>(null);
   const [busy, setBusy] = useState<{ key: string; action: PdfAction } | null>(null);
   const [preview, setPreview] = useState<{ bill: BillDocument; key: string; file: File } | null>(null);
-  const closePreview = useCallback(() => setPreview(null), []);
+  const closePreview = useCallback(() => {
+    setPreview(null);
+    setFeedback(null);
+  }, []);
   const request = useRef<AbortController | null>(null);
   const previewDirectory = useRef<Directory | null>(null);
   useEffect(() => {
@@ -202,25 +205,17 @@ export default function BillDocuments({ session, supplyId, onError }: {
         const key = `${bill.source}:${bill.id}`;
         const title = billTitle(bill);
         const opening = busy?.key === key && busy.action === "open";
-        const saving = busy?.key === key && busy.action === "save";
         return <View key={key} style={styles.card}>
           <View style={styles.billText}>
             <Text style={styles.billTitle}>{title}</Text>
             {!!bill.date && <Text style={styles.body}>Disponibile dal {formatDate(bill.date)}</Text>}
             {feedback?.key === key && <BillFeedback feedback={feedback} />}
           </View>
-          <View style={styles.billActions}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Apri PDF, ${title}`} style={styles.pdf} disabled={!!busy}
-              accessibilityState={{ busy: opening }} onPress={() => void handlePdf(bill, "open")}>
-              {opening ? <ActivityIndicator /> : <SymbolView name={{ ios: "doc", android: "description", web: "description" }} size={18} tintColor="#162445" />}
-              <Text style={styles.action}>Apri PDF</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Scarica PDF, ${title}`} style={styles.download} disabled={!!busy}
-              accessibilityState={{ busy: saving }} onPress={() => void handlePdf(bill, "save")}>
-              {saving ? <ActivityIndicator /> : <SymbolView name={downloadIcon} size={18} tintColor="#162445" />}
-              <Text style={styles.action}>Scarica PDF</Text>
-            </Pressable>
-          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Apri PDF, ${title}`} style={styles.pdf} disabled={!!busy}
+            accessibilityState={{ busy: opening }} onPress={() => void handlePdf(bill, "open")}>
+            {opening ? <ActivityIndicator /> : <SymbolView name={{ ios: "doc", android: "description", web: "description" }} size={18} tintColor="#162445" />}
+            <Text style={styles.action}>Apri PDF</Text>
+          </Pressable>
         </View>;
       })}
       {matches.length > limit && <Pressable accessibilityRole="button" onPress={() => setLimit(value => value + pageSize)} style={styles.more}>
@@ -248,9 +243,7 @@ const styles = StyleSheet.create({
   billText: { flexGrow: 1, flexShrink: 1, flexBasis: 185, gap: 4 },
   billTitle: { color: "#162445", fontSize: 16, fontWeight: "800" },
   body: { color: "#465571", fontSize: 14 },
-  billActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, maxWidth: "100%" },
   pdf: { alignSelf: "center", flexDirection: "row", alignItems: "center", paddingHorizontal: 11, minHeight: 44, gap: 6, backgroundColor: "#e8f0fc", borderRadius: 8 },
-  download: { flexDirection: "row", alignItems: "center", paddingHorizontal: 10, minHeight: 44, gap: 6, borderWidth: 1, borderColor: "#d4ddec", borderRadius: 8 },
   more: { minHeight: 44, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: "#d4ddec", borderRadius: 9, backgroundColor: "white" },
   action: { fontWeight: "700", color: "#162445", textAlign: "center" },
   preview: { flex: 1, backgroundColor: "#f4f6fb" },
