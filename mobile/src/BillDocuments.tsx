@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Modal, PanResponder, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Directory, File, Paths } from "expo-file-system";
 import { randomUUID } from "expo-crypto";
 import { SymbolView } from "expo-symbols";
@@ -35,40 +35,50 @@ function BillPreview({ uri, title, saving, feedback, onSave, onClose }: {
     const reset = () => Animated.spring(offset, { toValue: 0, overshootClamping: true, useNativeDriver: true }).start();
     return PanResponder.create({
       onMoveShouldSetPanResponderCapture: (_, { dx, dy, numberActiveTouches }) =>
-        !saving && numberActiveTouches === 1 && dy > 12 && dy > Math.abs(dx),
+        numberActiveTouches === 1 && dy > 12 && dy > Math.abs(dx),
       onPanResponderGrant: () => offset.stopAnimation(),
       onPanResponderMove: (_, { dy }) => offset.setValue(Math.max(0, dy)),
       onPanResponderRelease: (_, { dx, dy, vy }) => {
-        if (!saving && dy > Math.abs(dx) && (dy >= 90 || (dy >= 45 && vy >= 0.7))) onClose();
+        if (dy > Math.abs(dx) && (dy >= 90 || (dy >= 45 && vy >= 0.7))) onClose();
         else reset();
       },
       onPanResponderTerminate: reset,
     });
-  }, [offset, onClose, saving]);
+  }, [offset, onClose]);
 
-  return <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={() => { if (!saving) onClose(); }}>
-    <View style={styles.preview}>
-      <Animated.View style={[styles.preview, { transform: [{ translateY: offset }] }]}>
-        <SafeAreaView style={styles.preview}>
+  return <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <SafeAreaProvider style={styles.previewShell}>
+      <Animated.View style={[styles.previewShell, { transform: [{ translateY: offset }] }]}>
+        <SafeAreaView style={styles.previewShell}>
           <View style={styles.previewTop} {...swipe.panHandlers}>
             <View accessible={false} style={styles.dragHandle} />
-            <View style={styles.previewHeader}>
-              <Text accessibilityRole="header" style={styles.previewTitle}>{title}</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Scarica PDF" style={styles.iconButton} disabled={saving}
-                accessibilityState={{ busy: saving }} onPress={onSave}>
-                {saving ? <ActivityIndicator /> : <SymbolView name={downloadIcon} size={22} tintColor="#162445" />}
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel="Chiudi PDF" style={styles.iconButton} disabled={saving} onPress={onClose}>
-                <SymbolView name={{ ios: "xmark", android: "close", web: "close" }} size={22} tintColor="#162445" />
-              </Pressable>
-            </View>
-            {feedback && <View style={styles.previewFeedback}><BillFeedback feedback={feedback} /></View>}
+            <Text accessibilityRole="header" numberOfLines={2} style={styles.previewTitle}>{title}</Text>
           </View>
-          {unreadable ? <Text style={styles.previewMessage} accessibilityRole="alert">Il PDF non è leggibile.</Text> :
-            <Pdf source={source} trustAllCerts={false} style={styles.preview} onError={() => setUnreadable(true)} />}
+          <View style={styles.preview}>
+            {unreadable ? <Text style={styles.previewMessage} accessibilityRole="alert">Il PDF non è leggibile.</Text> :
+              <Pdf source={source} trustAllCerts={false} style={styles.preview} onError={() => setUnreadable(true)} />}
+          </View>
+          <View style={styles.previewFooter}>
+            <View style={styles.previewControls}>
+              {feedback && <BillFeedback feedback={feedback} />}
+              <View style={styles.previewActions}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Chiudi PDF" onPress={onClose}
+                  style={({ pressed }) => [styles.previewAction, styles.previewClose, pressed && styles.previewPressed]}>
+                  <SymbolView name={{ ios: "xmark", android: "close", web: "close" }} size={18} tintColor="#162445" />
+                  <Text style={styles.previewActionLabel}>Chiudi</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Scarica PDF" disabled={saving}
+                  accessibilityState={{ busy: saving, disabled: saving }} onPress={onSave}
+                  style={({ pressed }) => [styles.previewAction, styles.previewDownload, pressed && styles.previewPressed]}>
+                  {saving ? <ActivityIndicator color="white" /> : <SymbolView name={downloadIcon} size={20} tintColor="white" />}
+                  <Text style={[styles.previewActionLabel, styles.previewDownloadLabel]}>{saving ? "Salvataggio…" : "Scarica PDF"}</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
         </SafeAreaView>
       </Animated.View>
-    </View>
+    </SafeAreaProvider>
   </Modal>;
 }
 
@@ -87,12 +97,15 @@ export default function BillDocuments({ session, supplyId, onError }: {
   const [feedback, setFeedback] = useState<PdfFeedback | null>(null);
   const [busy, setBusy] = useState<{ key: string; action: PdfAction } | null>(null);
   const [preview, setPreview] = useState<{ bill: BillDocument; key: string; file: File } | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const previewDirectory = useRef<Directory | null>(null);
   const closePreview = useCallback(() => {
+    request.current?.abort();
+    request.current = null;
+    setBusy(null);
     setPreview(null);
     setFeedback(null);
   }, []);
-  const request = useRef<AbortController | null>(null);
-  const previewDirectory = useRef<Directory | null>(null);
   useEffect(() => {
     let active = true;
     listBills(session.token, supplyId, () => active).then(result => {
@@ -246,12 +259,21 @@ const styles = StyleSheet.create({
   pdf: { alignSelf: "center", flexDirection: "row", alignItems: "center", paddingHorizontal: 11, minHeight: 44, gap: 6, backgroundColor: "#e8f0fc", borderRadius: 8 },
   more: { minHeight: 44, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: "#d4ddec", borderRadius: 9, backgroundColor: "white" },
   action: { fontWeight: "700", color: "#162445", textAlign: "center" },
-  preview: { flex: 1, backgroundColor: "#f4f6fb" },
-  previewTop: { backgroundColor: "white", borderBottomWidth: 1, borderBottomColor: "#d4ddec", paddingTop: 8 },
+  previewShell: { flex: 1, backgroundColor: "white" },
+  preview: { flex: 1, minHeight: 0, backgroundColor: "#f4f6fb" },
+  previewTop: { borderBottomWidth: 1, borderBottomColor: "#d4ddec", paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10, gap: 7 },
   dragHandle: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: "#8998b0" },
-  previewHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingLeft: 16, paddingRight: 4 },
-  previewTitle: { flex: 1, color: "#162445", fontSize: 17, fontWeight: "700" },
-  previewFeedback: { paddingHorizontal: 16, paddingBottom: 8 },
+  previewTitle: { color: "#162445", fontSize: 17, fontWeight: "700", textAlign: "center" },
+  previewFooter: { borderTopWidth: 1, borderTopColor: "#d4ddec", paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
+  previewControls: { width: "100%", maxWidth: 480, alignSelf: "center", gap: 8 },
+  previewActions: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  previewAction: { minHeight: 50, flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "center",
+    paddingHorizontal: 12, paddingVertical: 10, gap: 8, borderRadius: 11 },
+  previewClose: { flexBasis: 105, borderWidth: 1, borderColor: "#a8b6ce", backgroundColor: "white" },
+  previewDownload: { flexBasis: 160, backgroundColor: "#ac1632" },
+  previewPressed: { opacity: 0.78 },
+  previewActionLabel: { flexShrink: 1, fontSize: 16, fontWeight: "700", color: "#162445", textAlign: "center" },
+  previewDownloadLabel: { color: "white" },
   feedbackError: { color: "#9b253c" },
   feedbackSuccess: { color: "#156044" },
   previewMessage: { padding: 18, color: "#9b253c", fontSize: 16 },
