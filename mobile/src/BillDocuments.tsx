@@ -6,15 +6,28 @@ import { randomUUID } from "expo-crypto";
 import { SymbolView } from "expo-symbols";
 import Pdf from "react-native-pdf";
 import { downloadBill, listBills, type BillDocument, type Session } from "./api";
-import { billTitle, billYear, filterBills } from "./bills";
+import { saveBillPdf } from "./bill-download";
+import { billPdfFilename, billTitle, billYear, filterBills } from "./bills";
 import { formatDate } from "./reading";
 
 const pageSize = 10;
+const downloadIcon = { ios: "arrow.down.to.line", android: "download", web: "download" } as const;
+type PdfAction = "open" | "save";
+type PdfFeedback = { key: string; error: boolean; message: string };
+
 function removePreview(directory: Directory | null) {
   try { if (directory?.exists) directory.delete(); } catch { /* The system can also clear the private cache. */ }
 }
 
-function BillPreview({ uri, title, onClose }: { uri: string; title: string; onClose: () => void }) {
+function BillFeedback({ feedback }: { feedback: PdfFeedback }) {
+  return <Text accessibilityRole={feedback.error ? "alert" : undefined} accessibilityLiveRegion="polite"
+    style={[styles.body, feedback.error ? styles.feedbackError : styles.feedbackSuccess]}>{feedback.message}</Text>;
+}
+
+function BillPreview({ uri, title, saving, feedback, onSave, onClose }: {
+  uri: string; title: string; saving: boolean; feedback: PdfFeedback | null;
+  onSave: () => void; onClose: () => void;
+}) {
   const [unreadable, setUnreadable] = useState(false);
   const [offset] = useState(() => new Animated.Value(0));
   const source = useMemo(() => ({ uri, cache: false }), [uri]);
@@ -22,18 +35,18 @@ function BillPreview({ uri, title, onClose }: { uri: string; title: string; onCl
     const reset = () => Animated.spring(offset, { toValue: 0, overshootClamping: true, useNativeDriver: true }).start();
     return PanResponder.create({
       onMoveShouldSetPanResponderCapture: (_, { dx, dy, numberActiveTouches }) =>
-        numberActiveTouches === 1 && dy > 12 && dy > Math.abs(dx),
+        !saving && numberActiveTouches === 1 && dy > 12 && dy > Math.abs(dx),
       onPanResponderGrant: () => offset.stopAnimation(),
       onPanResponderMove: (_, { dy }) => offset.setValue(Math.max(0, dy)),
       onPanResponderRelease: (_, { dx, dy, vy }) => {
-        if (dy > Math.abs(dx) && (dy >= 90 || (dy >= 45 && vy >= 0.7))) onClose();
+        if (!saving && dy > Math.abs(dx) && (dy >= 90 || (dy >= 45 && vy >= 0.7))) onClose();
         else reset();
       },
       onPanResponderTerminate: reset,
     });
-  }, [offset, onClose]);
+  }, [offset, onClose, saving]);
 
-  return <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+  return <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={() => { if (!saving) onClose(); }}>
     <View style={styles.preview}>
       <Animated.View style={[styles.preview, { transform: [{ translateY: offset }] }]}>
         <SafeAreaView style={styles.preview}>
@@ -41,10 +54,15 @@ function BillPreview({ uri, title, onClose }: { uri: string; title: string; onCl
             <View accessible={false} style={styles.dragHandle} />
             <View style={styles.previewHeader}>
               <Text accessibilityRole="header" style={styles.previewTitle}>{title}</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Chiudi PDF" style={styles.iconButton} onPress={onClose}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Scarica PDF" style={styles.iconButton} disabled={saving}
+                accessibilityState={{ busy: saving }} onPress={onSave}>
+                {saving ? <ActivityIndicator /> : <SymbolView name={downloadIcon} size={22} tintColor="#162445" />}
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Chiudi PDF" style={styles.iconButton} disabled={saving} onPress={onClose}>
                 <SymbolView name={{ ios: "xmark", android: "close", web: "close" }} size={22} tintColor="#162445" />
               </Pressable>
             </View>
+            {feedback && <View style={styles.previewFeedback}><BillFeedback feedback={feedback} /></View>}
           </View>
           {unreadable ? <Text style={styles.previewMessage} accessibilityRole="alert">Il PDF non è leggibile.</Text> :
             <Pdf source={source} trustAllCerts={false} style={styles.preview} onError={() => setUnreadable(true)} />}
@@ -66,9 +84,9 @@ export default function BillDocuments({ session, supplyId, onError }: {
   const [requestNumber, setRequestNumber] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [openError, setOpenError] = useState("");
-  const [opening, setOpening] = useState("");
-  const [preview, setPreview] = useState<{ uri: string; title: string } | null>(null);
+  const [feedback, setFeedback] = useState<PdfFeedback | null>(null);
+  const [busy, setBusy] = useState<{ key: string; action: PdfAction } | null>(null);
+  const [preview, setPreview] = useState<{ bill: BillDocument; key: string; file: File } | null>(null);
   const closePreview = useCallback(() => setPreview(null), []);
   const request = useRef<AbortController | null>(null);
   const previewDirectory = useRef<Directory | null>(null);
@@ -98,39 +116,53 @@ export default function BillDocuments({ session, supplyId, onError }: {
   const matches = useMemo(() => filterBills(bills ?? [], search, years.includes(year) ? year : ""), [bills, search, year, years]);
 
   function reload() {
-    setOpenError(""); setError(""); setLoading(true);
+    setFeedback(null); setError(""); setLoading(true);
     setRequestNumber(value => value + 1);
   }
 
-  async function openBill(bill: BillDocument) {
+  async function handlePdf(bill: BillDocument, action: PdfAction, cachedFile?: File) {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
-    const timer = setTimeout(() => controller.abort(), 32_000);
-    setOpenError("");
-    setOpening(`${bill.source}:${bill.id}`);
+    const isCurrent = () => request.current === controller;
+    const key = `${bill.source}:${bill.id}`;
+    const timeoutError = new Error("Il PDF ha impiegato troppo tempo. Riprova.");
+    const timer = cachedFile ? undefined : setTimeout(() => controller.abort(), 32_000);
+    setFeedback(null);
+    setBusy({ key, action });
     try {
-      const bytes = await downloadBill(session.token, supplyId, bill, controller.signal);
-      if (request.current !== controller) return;
-      if (controller.signal.aborted) throw new Error("Il PDF ha impiegato troppo tempo. Riprova.");
+      const bytes = cachedFile ? await cachedFile.bytes() : await downloadBill(session.token, supplyId, bill, controller.signal);
+      clearTimeout(timer);
+      if (!isCurrent()) return;
+      if (controller.signal.aborted) throw timeoutError;
+      const filename = billPdfFilename(bill);
+      if (action === "save") {
+        if (await saveBillPdf(filename, bytes, isCurrent) && isCurrent()) {
+          setFeedback({ key, error: false, message: "PDF salvato nella cartella scelta." });
+        }
+        return;
+      }
+
       removePreview(previewDirectory.current);
       const directory = new Directory(Paths.cache, "bill-previews", randomUUID());
       directory.create({ intermediates: true });
       previewDirectory.current = directory;
-      const title = billTitle(bill);
-      const filename = title.replace(/[^\p{L}\p{N} .-]+/gu, "-").slice(0, 100).trim() + ".pdf";
       const file = new File(directory, filename);
       file.write(bytes);
-      setPreview({ uri: file.uri, title });
+      setPreview({ bill, key, file });
     } catch (failure) {
-      if (request.current === controller) {
-        removePreview(previewDirectory.current);
-        previewDirectory.current = null;
-        await onError(controller.signal.aborted ? new Error("Il PDF ha impiegato troppo tempo. Riprova.") : failure, session, setOpenError);
+      if (isCurrent()) {
+        if (action === "open") {
+          removePreview(previewDirectory.current);
+          previewDirectory.current = null;
+        }
+        await onError(controller.signal.aborted ? timeoutError : failure, session, message => {
+          if (isCurrent()) setFeedback({ key, error: true, message });
+        });
       }
     } finally {
       clearTimeout(timer);
-      if (request.current === controller) { request.current = null; setOpening(""); }
+      if (isCurrent()) { request.current = null; setBusy(null); }
     }
   }
 
@@ -166,27 +198,38 @@ export default function BillDocuments({ session, supplyId, onError }: {
       </View>}
       <Text accessibilityLiveRegion="polite" style={styles.body}>{matches.length === 1 ? "1 bolletta" : `${matches.length} bollette`}</Text>
       {matches.length === 0 && <Text style={styles.body}>Nessuna corrispondenza. Prova un altro periodo o termine.</Text>}
-      {!!openError && <Text accessibilityRole="alert" style={styles.body}>{openError}</Text>}
       {matches.slice(0, limit).map(bill => {
         const key = `${bill.source}:${bill.id}`;
         const title = billTitle(bill);
+        const opening = busy?.key === key && busy.action === "open";
+        const saving = busy?.key === key && busy.action === "save";
         return <View key={key} style={styles.card}>
           <View style={styles.billText}>
             <Text style={styles.billTitle}>{title}</Text>
             {!!bill.date && <Text style={styles.body}>Disponibile dal {formatDate(bill.date)}</Text>}
+            {feedback?.key === key && <BillFeedback feedback={feedback} />}
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Apri PDF, ${title}`} style={styles.pdf} disabled={!!opening}
-            onPress={() => void openBill(bill)}>
-            {opening === key ? <ActivityIndicator /> : <SymbolView name={{ ios: "doc", android: "description", web: "description" }} size={18} tintColor="#162445" />}
-            <Text style={styles.action}>{opening === key ? "Apertura…" : "Apri PDF"}</Text>
-          </Pressable>
+          <View style={styles.billActions}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Apri PDF, ${title}`} style={styles.pdf} disabled={!!busy}
+              accessibilityState={{ busy: opening }} onPress={() => void handlePdf(bill, "open")}>
+              {opening ? <ActivityIndicator /> : <SymbolView name={{ ios: "doc", android: "description", web: "description" }} size={18} tintColor="#162445" />}
+              <Text style={styles.action}>Apri PDF</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Scarica PDF, ${title}`} style={styles.download} disabled={!!busy}
+              accessibilityState={{ busy: saving }} onPress={() => void handlePdf(bill, "save")}>
+              {saving ? <ActivityIndicator /> : <SymbolView name={downloadIcon} size={18} tintColor="#162445" />}
+              <Text style={styles.action}>Scarica PDF</Text>
+            </Pressable>
+          </View>
         </View>;
       })}
       {matches.length > limit && <Pressable accessibilityRole="button" onPress={() => setLimit(value => value + pageSize)} style={styles.more}>
         <Text style={styles.action}>Mostra altre bollette</Text>
       </Pressable>}
     </>}
-    {preview && <BillPreview uri={preview.uri} title={preview.title} onClose={closePreview} />}
+    {preview && <BillPreview uri={preview.file.uri} title={billTitle(preview.bill)} saving={busy?.action === "save"}
+      feedback={feedback?.key === preview.key ? feedback : null}
+      onSave={() => void handlePdf(preview.bill, "save", preview.file)} onClose={closePreview} />}
   </View>;
 }
 
@@ -205,7 +248,9 @@ const styles = StyleSheet.create({
   billText: { flexGrow: 1, flexShrink: 1, flexBasis: 185, gap: 4 },
   billTitle: { color: "#162445", fontSize: 16, fontWeight: "800" },
   body: { color: "#465571", fontSize: 14 },
+  billActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, maxWidth: "100%" },
   pdf: { alignSelf: "center", flexDirection: "row", alignItems: "center", paddingHorizontal: 11, minHeight: 44, gap: 6, backgroundColor: "#e8f0fc", borderRadius: 8 },
+  download: { flexDirection: "row", alignItems: "center", paddingHorizontal: 10, minHeight: 44, gap: 6, borderWidth: 1, borderColor: "#d4ddec", borderRadius: 8 },
   more: { minHeight: 44, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: "#d4ddec", borderRadius: 9, backgroundColor: "white" },
   action: { fontWeight: "700", color: "#162445", textAlign: "center" },
   preview: { flex: 1, backgroundColor: "#f4f6fb" },
@@ -213,5 +258,8 @@ const styles = StyleSheet.create({
   dragHandle: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: "#8998b0" },
   previewHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingLeft: 16, paddingRight: 4 },
   previewTitle: { flex: 1, color: "#162445", fontSize: 17, fontWeight: "700" },
+  previewFeedback: { paddingHorizontal: 16, paddingBottom: 8 },
+  feedbackError: { color: "#9b253c" },
+  feedbackSuccess: { color: "#156044" },
   previewMessage: { padding: 18, color: "#9b253c", fontSize: 16 },
 });
