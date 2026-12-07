@@ -23,6 +23,7 @@ function normalizePhone(value) {
 function normalizeRegistrationPayload(body) {
   return {
     numeroUtenza: normalizeAccessIdentifier(body.numeroUtenza),
+    activationCode: String(body.activationCode ?? '').trim().toUpperCase().replace(/\s+/g, ''),
     nome: String(body.nome || '').trim(),
     cognome: String(body.cognome || '').trim(),
     fiscalCode: normalizeFiscalCode(body.fiscalCode || body.codiceFiscale || body.cf),
@@ -54,7 +55,9 @@ function validateIdentityPayload(payload) {
 }
 
 function validateRegistrationPayload(payload) {
-  const identityError = validateIdentityPayload(payload);
+  const identityError = payload.activationCode
+    ? validateActivationIdentity(payload)
+    : validateIdentityPayload(payload);
 
   if (identityError) return identityError;
 
@@ -62,6 +65,19 @@ function validateRegistrationPayload(payload) {
     return 'La password deve avere almeno 8 caratteri.';
   }
 
+  return null;
+}
+
+function validateActivationIdentity({ activationCode, nome, cognome, fiscalCode }) {
+  if (!/^IDM(?:-[0-9A-HJKMNP-TV-Z]{4}){4}$/.test(activationCode)) {
+    return 'Inserisci il codice utenza Idromardi riportato sulla bolletta.';
+  }
+  if (!nome || !cognome || nome.length > 120 || cognome.length > 120) {
+    return 'Inserisci il nome e il cognome dell’intestatario.';
+  }
+  if (fiscalCode && !/^[A-Z0-9]{11,16}$/.test(fiscalCode)) {
+    return 'Inserisci un codice fiscale valido.';
+  }
   return null;
 }
 
