@@ -12,9 +12,10 @@ async function requestRegistration(req, res, next) {
     }
 
     if (payload.activationCode) {
-      const { accessIdentifier } = await registerWithActivationCode(payload);
+      const { accessIdentifier, recovered } = await registerWithActivationCode(payload);
       return res.status(200).json({
-        message: 'Account creato. Accedi con il numero utenza indicato qui sotto e la password che hai scelto.',
+        message: recovered ? 'Password aggiornata. Accedi con il tuo numero utenza e la nuova password.'
+          : 'Account creato. Accedi con il numero utenza indicato qui sotto e la password che hai scelto.',
         accessIdentifier,
       });
     }

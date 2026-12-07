@@ -4,10 +4,18 @@ const crypto = require('node:crypto');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { fixture } = require('./support.test-fixture');
+const { passwordRevision } = require('../utils/passwordHash');
 // Loading the production pool performs a connection probe. Tests must never
 // open that connection; all support routes below receive the in-memory service.
 const databasePath = require.resolve('../config/db');
-require.cache[databasePath] = { id: databasePath, filename: databasePath, loaded: true, exports: { query() { throw new Error('Real database access is forbidden in support tests'); } } };
+let sessionSalt = 'fixture-salt';
+require.cache[databasePath] = { id: databasePath, filename: databasePath, loaded: true, exports: {
+  query() { throw new Error('Real database access is forbidden in support tests'); },
+  async execute(sql) {
+    assert.match(sql, /SELECT password_salt/);
+    return [[{ password_salt: sessionSalt }]];
+  },
+} };
 const { createCustomerRouter } = require('../routes/supportRoutes');
 
 test('customer HTTP API accepts only portal sessions and scopes all requests, linked utenze and public replies', async () => {
@@ -19,7 +27,7 @@ test('customer HTTP API accepts only portal sessions and scopes all requests, li
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}/support`;
   const token = payload => jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '10m' });
-  const ownToken = token({ accountGroupId: f.customer.id, portalUserId: 1 });
+  const ownToken = token({ accountGroupId: f.customer.id, portalUserId: 1, passwordRevision: passwordRevision(sessionSalt) });
   const otherToken = token({ accountGroupId: f.other.id, portalUserId: 2 });
   const call = (path, auth = ownToken, method = 'GET', body) => fetch(base + path, { method, headers: { ...(auth ? { Authorization: `Bearer ${auth}` } : {}), 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
   try {
@@ -37,7 +45,9 @@ test('customer HTTP API accepts only portal sessions and scopes all requests, li
     assert.equal((await call(`/requests/${initial.request.id}`, ownToken, 'PATCH', { status: 'RESOLVED' })).status, 404);
     await f.service.accountStatus(f.customer.id, f.operator, 'DISABLED');
     assert.equal((await call('/requests')).status, 403);
-  } finally { await new Promise(resolve => server.close(resolve)); if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret; }
+    sessionSalt = 'new-fixture-salt';
+    assert.equal((await call('/requests')).status, 401);
+  } finally { sessionSalt = 'fixture-salt'; await new Promise(resolve => server.close(resolve)); if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret; }
 });
 
 test('unexpected support failure returns a reference and records a safe server diagnostic', async () => {

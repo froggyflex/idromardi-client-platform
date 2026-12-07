@@ -232,6 +232,11 @@ function invalidActivation() {
   return Object.assign(new Error(message), { statusCode: 404, publicMessage: message });
 }
 
+function invalidRecovery() {
+  const message = 'Dati o codice di recupero non validi. Se il codice è scaduto, chiedine uno nuovo a Idromardi.';
+  return Object.assign(new Error(message), { statusCode: 404, publicMessage: message });
+}
+
 function comparableName(value) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '').toUpperCase();
 }
@@ -246,27 +251,66 @@ function matchesHolder(user, payload) {
     (!hasFiscalCode || fiscalCode === payload.fiscalCode));
 }
 
+async function recoverPortalAccount(connection, activation, meterIds, payload) {
+  const accountGroupId = activation.account_group_id;
+  if (!accountGroupId) throw invalidRecovery();
+  const digest = crypto.createHash('sha256').update(payload.recoveryCode).digest('hex');
+  const [[ticket]] = await connection.execute(`
+    SELECT id FROM portal_password_recovery
+    WHERE secret_hash = ? AND code_id = ? AND account_group_id = ?
+      AND expires_at > UTC_TIMESTAMP(3) AND used_at IS NULL AND revoked_at IS NULL
+    FOR UPDATE
+  `, [digest, activation.id, accountGroupId]);
+  if (!ticket) throw invalidRecovery();
+  const [accounts] = await connection.execute(`
+    SELECT id_auto, status, access_identifier FROM activated_portal_users WHERE account_group_id = ? FOR UPDATE
+  `, [accountGroupId]);
+  const accountMeters = accounts.map(account => account.id_auto).sort();
+  const accessIdentifier = accounts[0]?.access_identifier;
+  if (!accessIdentifier || accountMeters.length !== meterIds.length ||
+    accountMeters.some((id, index) => id !== meterIds[index]) ||
+    accounts.some(account => account.status !== 'ACTIVE' || account.access_identifier !== accessIdentifier)) {
+    throw invalidRecovery();
+  }
+
+  const password = hashPassword(payload.password);
+  const [consumed] = await connection.execute(`
+    UPDATE portal_password_recovery SET used_at = UTC_TIMESTAMP(3)
+    WHERE id = ? AND expires_at > UTC_TIMESTAMP(3) AND used_at IS NULL AND revoked_at IS NULL
+  `, [ticket.id]);
+  if (consumed.affectedRows !== 1) throw invalidRecovery();
+  await connection.execute(`
+    UPDATE activated_portal_users SET password_hash = ?, password_salt = ?, must_change_password = 0,
+      temp_password_expires_at = NULL, password_changed_at = NOW(), updated_at = NOW()
+    WHERE account_group_id = ? AND status = 'ACTIVE'
+  `, [password.hash, password.salt, accountGroupId]);
+  return { accessIdentifier, recovered: true };
+}
+
 async function registerWithActivationCode(payload) {
   const code = payload.activationCode.slice(4).replaceAll('-', '');
+  const recovery = Boolean(payload.recoveryCode);
+  const unavailable = recovery ? invalidRecovery : invalidActivation;
+  const expectedStatus = recovery ? 'USED' : 'AVAILABLE';
   try {
     const [[location]] = await pool.execute(
-      'SELECT condominio_id FROM portal_activation_codes WHERE code = ? AND current_slot = 1 AND status = \'AVAILABLE\'',
-      [code],
+      'SELECT condominio_id FROM portal_activation_codes WHERE code = ? AND current_slot = 1 AND status = ?',
+      [code, expectedStatus],
     );
-    if (!location) throw invalidActivation();
-    const password = hashPassword(payload.password);
+    if (!location) throw unavailable();
+    const password = recovery ? null : hashPassword(payload.password);
     return await withRegistrationTransaction(async (connection) => {
       // Take the same condominium lock as the operator's code registry.
       const [[condominium]] = await connection.execute(
         'SELECT id, codice FROM condomini_v2 WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
         [location.condominio_id],
       );
-      if (!condominium) throw invalidActivation();
+      if (!condominium) throw unavailable();
       const [[activation]] = await connection.execute(`
-        SELECT id, subject_type, subject_ref, member_ids FROM portal_activation_codes
-        WHERE code = ? AND condominio_id = ? AND current_slot = 1 AND status = 'AVAILABLE' FOR UPDATE
-      `, [code, condominium.id]);
-      if (!activation) throw invalidActivation();
+        SELECT id, subject_type, subject_ref, member_ids, account_group_id FROM portal_activation_codes
+        WHERE code = ? AND condominio_id = ? AND current_slot = 1 AND status = ? FOR UPDATE
+      `, [code, condominium.id, expectedStatus]);
+      if (!activation) throw unavailable();
       const [meters] = await connection.execute(`
         SELECT u.id AS id_auto, u.id_user, u.Interno, u.Nome, u.Cognome, u.C_F, u.Doppio_Contatore, g.id AS group_ref
         FROM utenze_v2 u
@@ -282,14 +326,15 @@ async function registerWithActivationCode(payload) {
         : meters.filter(meter => meter.id_auto === activation.subject_ref);
       const group = !isGroup && users[0] && linkedGroup(users[0]);
       if ((isGroup && users.length < 2) || (group && meters.filter(meter => linkedGroup(meter) === group).length > 1)) {
-        throw invalidActivation();
+        throw unavailable();
       }
       const snapshot = typeof activation.member_ids === 'string' ? JSON.parse(activation.member_ids) : activation.member_ids;
       const meterIds = users.map(user => user.id_auto).sort();
       if (!Array.isArray(snapshot) || snapshot.length !== meterIds.length ||
-        [...snapshot].sort().some((id, index) => id !== meterIds[index])) throw invalidActivation();
+        [...snapshot].sort().some((id, index) => id !== meterIds[index])) throw unavailable();
       const holder = users.find(user => matchesHolder(user, payload));
-      if (!holder) throw invalidActivation();
+      if (!holder) throw unavailable();
+      if (recovery) return recoverPortalAccount(connection, activation, meterIds, payload);
 
       const placeholders = meterIds.map(() => '?').join(', ');
       const [[existing]] = await connection.execute(
@@ -321,10 +366,11 @@ async function registerWithActivationCode(payload) {
     });
   } catch (error) {
     if (error.statusCode === 404) throw error;
-    if (error.statusCode === 409 || error.code === 'ER_DUP_ENTRY') throw invalidActivation();
+    if (error.statusCode === 409 || error.code === 'ER_DUP_ENTRY') throw unavailable();
     console.error('[Portal activation]', error.code || error.name);
-    throw Object.assign(new Error('Registrazione tramite codice temporaneamente non disponibile. Riprova tra poco.'),
-      { statusCode: 503, publicMessage: 'Registrazione tramite codice temporaneamente non disponibile. Riprova tra poco.' });
+    const message = recovery ? 'Recupero password temporaneamente non disponibile. Riprova tra poco.'
+      : 'Registrazione tramite codice temporaneamente non disponibile. Riprova tra poco.';
+    throw Object.assign(new Error(message), { statusCode: 503, publicMessage: message });
   }
 }
 

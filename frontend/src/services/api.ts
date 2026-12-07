@@ -217,6 +217,7 @@ export async function updatePortalProfile(
 export type RegistrationRequest = {
   numeroUtenza: string;
   activationCode?: string;
+  recoveryCode?: string;
   nome: string;
   cognome: string;
   fiscalCode: string;

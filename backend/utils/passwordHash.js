@@ -24,7 +24,12 @@ function verifyPassword(password, salt, expectedHash) {
   return crypto.timingSafeEqual(hashBuffer, expectedBuffer);
 }
 
+function passwordRevision(salt) {
+  return crypto.createHash('sha256').update(salt).digest('hex');
+}
+
 module.exports = {
   hashPassword,
+  passwordRevision,
   verifyPassword,
 };

@@ -22,10 +22,13 @@ function normalizePhone(value) {
 
 function normalizeRegistrationPayload(body) {
   const activationCode = String(body.activationCode ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  const recoveryCode = typeof body.recoveryCode === 'string'
+    ? body.recoveryCode.trim().toUpperCase().replace(/[-\s]/g, '') : undefined;
   const mobile = normalizeOptionalText(body.mobile || body.cellulare || body.phone || body.telefono);
   return {
     numeroUtenza: normalizeAccessIdentifier(body.numeroUtenza),
     activationCode,
+    recoveryCode: Object.hasOwn(body, 'recoveryCode') ? recoveryCode ?? '' : undefined,
     nome: String(body.nome || '').trim(),
     cognome: String(body.cognome || '').trim(),
     fiscalCode: normalizeFiscalCode(body.fiscalCode || body.codiceFiscale || body.cf),
@@ -57,6 +60,9 @@ function validateIdentityPayload(payload) {
 }
 
 function validateRegistrationPayload(payload) {
+  if (payload.recoveryCode != null && (!payload.activationCode || !/^[0-9A-HJKMNP-TV-Z]{16}$/.test(payload.recoveryCode))) {
+    return 'Inserisci il codice di recupero fornito da Idromardi e il codice IDM della bolletta.';
+  }
   const identityError = payload.activationCode
     ? validateActivationIdentity(payload)
     : validateIdentityPayload(payload);
