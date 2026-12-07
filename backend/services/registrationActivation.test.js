@@ -20,7 +20,7 @@ function fixture({ stale = false, existing = false, failHistory = false, fiscalC
     id_auto: ['a', 'b'][index], id_user: id, Interno: id, Nome: 'Maria-Elena', Cognome: "D’Àngelo",
     group_ref: 'group', Doppio_Contatore: 'SI', C_F: fiscalCode,
   }));
-  let state = { used: false, members: [], history: [] };
+  let state = { used: false, members: [], history: [], phones: { a: '', b: '3331000000' } };
   let snapshot;
   const pool = {
     async execute(_query, [code]) {
@@ -40,7 +40,11 @@ function fixture({ stale = false, existing = false, failHistory = false, fiscalC
           if (sql.includes('WHERE id_auto IN')) return [existing ? [{ id: 1 }] : []];
           if (sql.includes('WHERE access_identifier = ?')) return [[]];
           if (sql.includes('INSERT INTO activated_portal_users')) state.members.push(params);
-          else if (sql.includes('UPDATE portal_activation_codes')) state.used = true;
+          else if (sql.includes('UPDATE utenze_v2')) {
+            assert.match(sql, /TRIM\(COALESCE\(Mobile, ''\)\) = ''/);
+            const [mobile, ...ids] = params;
+            ids.forEach(id => { if (!state.phones[id].trim()) state.phones[id] = mobile; });
+          } else if (sql.includes('UPDATE portal_activation_codes')) state.used = true;
           else if (sql.includes('INSERT INTO portal_activation_code_history')) {
             if (failHistory) throw Object.assign(new Error('Simulated audit failure'), { code: 'TEST_AUDIT' });
             state.history.push(params);
@@ -73,6 +77,7 @@ test('one code creates one account for both meters, records its use and rejects 
   assert(members.every(row => row[5] === result.accessIdentifier));
   assert.equal(used, true);
   assert.equal(history.length, 1);
+  assert.deepEqual(data.state().phones, { a: '', b: '3331000000' });
   await assert.rejects(data.register(payload), { statusCode: 404 });
 });
 
@@ -85,12 +90,23 @@ test('rejects changed groups, existing accounts and mismatched holder data witho
   ]) {
     const data = fixture(options);
     await assert.rejects(data.register(input), { statusCode: 404 });
-    assert.deepEqual(data.state(), { used: false, members: [], history: [] });
+    assert.deepEqual(data.state(), { used: false, members: [], history: [], phones: { a: '', b: '3331000000' } });
   }
 });
 
-test('account inserts and code consumption roll back together when history cannot be recorded', async () => {
+test('IDM sign-up stores a supplied phone in empty contacts and rejects invalid numbers', async () => {
+  const input = { ...payload, mobile: '+39 (333) 123-4567' };
+  assert.equal(validateRegistrationPayload(input), null);
+  for (const mobile of ['call 3331234567', '1234', '++393331234567', '3331234567890123']) {
+    assert.match(validateRegistrationPayload({ ...input, mobile }), /cellulare/);
+  }
+  const data = fixture();
+  await data.register(input);
+  assert.deepEqual(data.state().phones, { a: '+393331234567', b: '3331000000' });
+});
+
+test('the account, contact and consumed code roll back together when history cannot be recorded', async () => {
   const data = fixture({ failHistory: true });
-  await assert.rejects(data.register(payload), { statusCode: 503 });
-  assert.deepEqual(data.state(), { used: false, members: [], history: [] });
+  await assert.rejects(data.register({ ...payload, mobile: '+393331234567' }), { statusCode: 503 });
+  assert.deepEqual(data.state(), { used: false, members: [], history: [], phones: { a: '', b: '3331000000' } });
 });

@@ -21,9 +21,11 @@ function normalizePhone(value) {
 }
 
 function normalizeRegistrationPayload(body) {
+  const activationCode = String(body.activationCode ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  const mobile = normalizeOptionalText(body.mobile || body.cellulare || body.phone || body.telefono);
   return {
     numeroUtenza: normalizeAccessIdentifier(body.numeroUtenza),
-    activationCode: String(body.activationCode ?? '').trim().toUpperCase().replace(/\s+/g, ''),
+    activationCode,
     nome: String(body.nome || '').trim(),
     cognome: String(body.cognome || '').trim(),
     fiscalCode: normalizeFiscalCode(body.fiscalCode || body.codiceFiscale || body.cf),
@@ -31,7 +33,7 @@ function normalizeRegistrationPayload(body) {
     meterSerial: normalizeOptionalText(
       body.meterSerial || body.matricolaContatore || body.matricola || body.contatore,
     ),
-    mobile: normalizePhone(body.mobile || body.cellulare || body.phone || body.telefono),
+    mobile: activationCode ? mobile : normalizePhone(mobile),
     password: String(body.password || ''),
   };
 }
@@ -68,7 +70,7 @@ function validateRegistrationPayload(payload) {
   return null;
 }
 
-function validateActivationIdentity({ activationCode, nome, cognome, fiscalCode }) {
+function validateActivationIdentity({ activationCode, nome, cognome, fiscalCode, mobile }) {
   if (!/^IDM(?:-[0-9A-HJKMNP-TV-Z]{4}){4}$/.test(activationCode)) {
     return 'Inserisci il codice utenza Idromardi riportato sulla bolletta.';
   }
@@ -77,6 +79,9 @@ function validateActivationIdentity({ activationCode, nome, cognome, fiscalCode 
   }
   if (fiscalCode && !/^[A-Z0-9]{11,16}$/.test(fiscalCode)) {
     return 'Inserisci un codice fiscale valido.';
+  }
+  if (mobile && (!/^\+?[0-9 .()-]{1,32}$/.test(mobile) || !/^\d{6,15}$/.test(normalizePhone(mobile)))) {
+    return 'Inserisci un numero di cellulare valido.';
   }
   return null;
 }
