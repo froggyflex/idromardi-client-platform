@@ -5,6 +5,7 @@ const {
   verifyPasswordResetIdentity,
 } = require('../services/authService');
 const { registerWithActivationCode } = require('../services/registrationService');
+const { allowRedemption, recoveryBridge } = require('../services/portalRecoveryBridge');
 const {
   normalizePortalCode,
   normalizeRegistrationPayload,
@@ -68,7 +69,10 @@ async function forgotPassword(req, res, next) {
       const payload = normalizeRegistrationPayload({ ...body, activationCode: suppliedIdm, password: body.password || body.newPassword });
       const validationError = validatePortalRecoveryPayload(payload);
       if (validationError) return res.status(400).json({ message: validationError });
+      if (!(await allowRedemption(req.ip))) return res.status(429).json({ message: 'Troppi tentativi. Riprova tra qualche minuto.' });
       const { accessIdentifier } = await registerWithActivationCode(payload);
+      void recoveryBridge('portalRecoveryChanged', null, { identifier: accessIdentifier })
+        .catch(error => console.warn('[Password change notification]', error.statusCode || error.name));
       return res.json({ accessIdentifier, message: 'Password aggiornata. Accedi con il tuo codice IDM e la nuova password.' });
     }
     const resetToken = String(body.resetToken || '');

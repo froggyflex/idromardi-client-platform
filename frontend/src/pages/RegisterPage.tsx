@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeft, Droplets, Eye, EyeOff, LoaderCircle, ShieldCheck, UserRoundPlus } from 'lucide-react';
+import { ArrowLeft, Droplets, Eye, EyeOff, LoaderCircle, Mail, ShieldCheck, UserRoundPlus } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';
-import { recoverPortalPassword, requestRegistration } from '../services/api';
+import { recoverPortalPassword, requestPortalRecovery, requestRegistration } from '../services/api';
 
 type RegisterForm = {
   numeroUtenza: string;
@@ -50,9 +50,15 @@ function RegistrationForm({ registrationFragment, defaultRecovery, identifier }:
   const [showPassword, setShowPassword] = useState(false);
   const [recoveryMode, setRecoveryMode] = useState(defaultRecovery);
   const [recoveryCode, setRecoveryCode] = useState('');
+  const [hasCode, setHasCode] = useState(false);
+  const [assistance, setAssistance] = useState(false);
+  const [callback, setCallback] = useState('');
+  const asking = recoveryMode && !hasCode;
 
   function switchMode() {
     setRecoveryMode(value => !value);
+    setHasCode(false);
+    setAssistance(false);
     setRecoveryCode('');
     setForm(current => ({ ...current, password: '', confirmPassword: '' }));
     setStatus('idle');
@@ -71,6 +77,20 @@ function RegistrationForm({ registrationFragment, defaultRecovery, identifier }:
     event.preventDefault();
     setStatus('submitting');
     setMessage('');
+
+    if (asking) {
+      try {
+        await requestPortalRecovery(form.numeroUtenza, callback, assistance);
+        setStatus('success');
+        setMessage(assistance
+          ? 'Se il codice è collegato a un account attivo, Idromardi riceverà la richiesta e potrà ricontattarti.'
+          : 'Se il codice è collegato a un account attivo con email verificata, riceverai un codice di recupero. Negli altri casi, Idromardi riceverà la richiesta di assistenza.');
+      } catch (error) {
+        setStatus('error');
+        setMessage(error instanceof Error ? error.message : 'Non è stato possibile inviare la richiesta.');
+      }
+      return;
+    }
 
     if (form.password !== form.confirmPassword) {
       setStatus('error');
@@ -126,8 +146,10 @@ function RegistrationForm({ registrationFragment, defaultRecovery, identifier }:
           </Link>
           <div>
             <p className="eyebrow">{recoveryMode ? 'Recupero accesso' : 'Nuovo accesso'}</p>
-            <h2>{recoveryMode ? 'Scegli una nuova password' : 'Crea il tuo account'}</h2>
-            {recoveryMode ? <p>Inserisci il tuo codice IDM e il codice di recupero monouso fornito da Idromardi.</p> : <p>
+            <h2>{asking ? 'Recupera la password' : recoveryMode ? 'Scegli una nuova password' : 'Crea il tuo account'}</h2>
+            {asking ? <p>{assistance ? 'Indica un numero al quale Idromardi può ricontattarti per verificare la tua identità.'
+              : 'Inserisci il codice IDM riportato sulla bolletta per richiedere un codice di recupero.'}</p>
+              : recoveryMode ? <p>Inserisci il tuo codice IDM e il codice di recupero monouso.</p> : <p>
               Usa il codice utenza Idromardi riportato sulla bolletta.
               Inserisci i dati dell’intestatario per verificare la fornitura.
             </p>}
@@ -139,7 +161,7 @@ function RegistrationForm({ registrationFragment, defaultRecovery, identifier }:
             {recoveryMode && status !== 'success' && <Link className="back-link" to="/recupera-password/precedente">Recupero con il vecchio numero utenza</Link>}
           </div>
           <form onSubmit={handleSubmit}>
-            <h3 className="registration-step"><span>1</span>I dati della tua utenza</h3>
+            {!asking && <h3 className="registration-step"><span>1</span>I dati della tua utenza</h3>}
             <label>
               Codice portale (IDM)
               <input
@@ -153,17 +175,38 @@ function RegistrationForm({ registrationFragment, defaultRecovery, identifier }:
                 }
                 placeholder="IDM-XXXX-XXXX-XXXX-XXXX"
                 maxLength={80}
-                required
+                required readOnly={status === 'submitting'}
               />
             </label>
+            {asking ? <>
+              <label>
+                Recapito per l’assistenza {assistance ? '' : '(facoltativo)'}
+                <input type="tel" autoComplete="tel" value={callback} maxLength={24} required={assistance}
+                  onChange={event => setCallback(event.target.value)} />
+              </label>
+              {message && <p role={status === 'error' ? 'alert' : 'status'}
+                className={status === 'error' ? 'form-error' : 'form-success'}>{message}</p>}
+              <button type="submit" className="primary-button login-submit" disabled={status === 'submitting' || status === 'success'}>
+                {status === 'submitting' ? <LoaderCircle size={19} className="spin" /> : <Mail size={19} />}
+                {assistance ? 'Invia richiesta a Idromardi' : 'Richiedi codice di recupero'}
+              </button>
+              <button type="button" className="back-link" disabled={status === 'submitting'}
+                onClick={() => { setHasCode(true); setStatus('idle'); setMessage(''); }}>
+                Ho già il codice di recupero
+              </button>
+              <button type="button" className="back-link" disabled={status === 'submitting'}
+                onClick={() => { setAssistance(value => !value); setStatus('idle'); setMessage(''); }}>
+                {assistance ? 'Richiedi il codice via email' : 'Non accedi all’email? Richiedi assistenza'}
+              </button>
+            </> : <>
             {recoveryMode ? <label>
               Codice di recupero
               <input value={recoveryCode} onChange={(event) => {
                 setRecoveryCode(event.target.value.toUpperCase());
                 setStatus('idle');
                 setMessage('');
-              }} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false}
-                maxLength={24} pattern="[0-9A-HJKMNP-TV-Z]{4}(?:(?:-| )?[0-9A-HJKMNP-TV-Z]{4}){3}" required />
+              }} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false}
+              maxLength={24} required />
             </label> : <>
             <div className="form-grid">
               <label>
@@ -259,6 +302,11 @@ function RegistrationForm({ registrationFragment, defaultRecovery, identifier }:
                 </Link>
               </>
             )}
+            {recoveryMode && status !== 'success' && <button type="button" className="back-link" disabled={status === 'submitting'}
+              onClick={() => { setHasCode(false); setStatus('idle'); setMessage(''); }}>
+              Richiedi un codice di recupero
+            </button>}
+            </>}
           </form>
         </div>
       </section>
