@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { DashboardLayout } from './layout/DashboardLayout';
 import { DashboardPage } from './pages/DashboardPage';
@@ -24,6 +24,7 @@ export default function App() {
     () => window.localStorage.getItem('portalMustChangePassword') === 'true',
   );
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   function handleLogin(session: LoginResponse) {
 
@@ -59,7 +60,9 @@ function handleLogout() {
       <Route
         path="/"
         element={
-          token ? (
+          searchParams.get('recupera') === '1' ? (
+            <Navigate to="/recupera-password" replace />
+          ) : token ? (
             <Navigate to={mustChangePassword ? '/cambia-password' : '/portal'} replace />
           ) : (
             <LoginPage onLogin={handleLogin} />
@@ -67,6 +70,8 @@ function handleLogout() {
         }
       />
       <Route path="/registrati" element={<RegisterPage />} />
+      <Route path="/recupera-password" element={<RegisterPage recovery />} />
+      <Route path="/recupera-password/precedente" element={<LoginPage onLogin={handleLogin} legacyRecovery />} />
       <Route
         path="/cambia-password"
         element={

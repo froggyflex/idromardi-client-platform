@@ -13,7 +13,7 @@ const payload = normalizeRegistrationPayload({
 });
 
 function fixture({ stale = false, existing = false, failHistory = false, fiscalCode = '', recovery = false, expired = false,
-  disabled = false, failPasswordWrite = false } = {}) {
+  disabled = false, failPasswordWrite = false, changedBilling = false } = {}) {
   const activation = {
     id: 'code-row', subject_type: 'BILLING_GROUP', subject_ref: 'group',
     account_group_id: recovery ? 'account-original' : null,
@@ -21,7 +21,7 @@ function fixture({ stale = false, existing = false, failHistory = false, fiscalC
   };
   const meters = [1, 2].map((id, index) => ({
     id_auto: ['a', 'b'][index], id_user: id, Interno: id, Nome: 'Maria-Elena', Cognome: "D’Àngelo",
-    group_ref: 'group', Doppio_Contatore: 'SI', C_F: fiscalCode,
+    group_ref: changedBilling ? `new-group-${id}` : 'group', Doppio_Contatore: 'SI', C_F: fiscalCode,
   }));
   const secretHash = createHash('sha256').update('0123456789ABCDEF').digest('hex');
   let state = { used: recovery, members: [], history: [], phones: { a: '', b: '3331000000' } };
@@ -44,15 +44,16 @@ function fixture({ stale = false, existing = false, failHistory = false, fiscalC
           if (sql.includes('FROM utenze_v2')) return [meters];
           if (sql.includes('FROM portal_password_recovery')) return [[...(!expired && !state.ticketUsed && params[0] === secretHash &&
             params[1] === activation.id && params[2] === activation.account_group_id ? [{ id: 'ticket' }] : [])]];
-          if (sql.includes('SELECT id_auto, status, access_identifier')) return [meters.map(user => ({ id_auto: user.id_auto,
-            status: disabled ? 'DISABLED' : 'ACTIVE', access_identifier: 'original-identifier' }))];
+          if (sql.includes('SELECT id_auto, status FROM')) return [meters.map(user => ({ id_auto: user.id_auto,
+            status: disabled ? 'DISABLED' : 'ACTIVE' }))];
           if (sql.includes('UPDATE portal_password_recovery')) {
             state.ticketUsed = true;
             return [{ affectedRows: 1 }];
           }
           if (sql.includes('UPDATE activated_portal_users')) {
             if (failPasswordWrite) throw Object.assign(new Error('Simulated password write failure'), { code: 'TEST_PASSWORD' });
-            assert.equal(params[2], 'account-original');
+            assert.equal(params[2], 'IDM-ABCD-EFGH-JKMN-PQRS');
+            assert.equal(params[3], 'account-original');
             state.password = params[0];
             return [{ affectedRows: 2 }];
           }
@@ -89,7 +90,7 @@ test('one code creates one account for both meters, records its use and rejects 
   assert.equal(validateRegistrationPayload(payload), null);
   const data = fixture();
   const result = await data.register(payload);
-  assert.match(result.accessIdentifier, /700001$/);
+  assert.equal(result.accessIdentifier, 'IDM-ABCD-EFGH-JKMN-PQRS');
   const { members, used, history } = data.state();
   assert.deepEqual(members.map(row => row[3]), ['a', 'b']);
   assert.equal(members[0][0], members[1][0]);
@@ -100,14 +101,14 @@ test('one code creates one account for both meters, records its use and rejects 
   await assert.rejects(data.register(payload), { statusCode: 404 });
 });
 
-test('the original QR and a one-time recovery code update an existing group without recreating it', async () => {
-  const input = normalizeRegistrationPayload({ ...payload, recoveryCode: '0123-4567-89ab-cdef' });
+test('IDM and one-time recovery update the same account even if its meters are billed differently now', async () => {
+  const input = normalizeRegistrationPayload({ activationCode: payload.activationCode, password: payload.password, recoveryCode: '0123-4567-89ab-cdef' });
   assert.equal(validateRegistrationPayload(input), null);
-  const data = fixture({ recovery: true });
+  const data = fixture({ recovery: true, changedBilling: true });
   await assert.rejects(data.register(payload), { statusCode: 404 });
   await assert.rejects(data.register({ ...input, recoveryCode: '0000000000000000' }), { statusCode: 404 });
   assert.equal(data.state().password, 'old-password');
-  assert.deepEqual(await data.register(input), { accessIdentifier: 'original-identifier', recovered: true });
+  assert.deepEqual(await data.register(input), { accessIdentifier: 'IDM-ABCD-EFGH-JKMN-PQRS', recovered: true });
   assert.equal(data.state().password, 'test-hash');
   assert.equal(data.state().ticketUsed, true);
   assert.deepEqual(data.state().members, []);

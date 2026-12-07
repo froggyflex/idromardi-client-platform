@@ -4,9 +4,12 @@ const {
   updateTemporaryPassword,
   verifyPasswordResetIdentity,
 } = require('../services/authService');
+const { registerWithActivationCode } = require('../services/registrationService');
 const {
+  normalizePortalCode,
   normalizeRegistrationPayload,
   validateIdentityPayload,
+  validatePortalRecoveryPayload,
 } = require('../utils/registrationValidation');
 
 async function login(req, res, next) {
@@ -15,7 +18,7 @@ async function login(req, res, next) {
     const password = String(req.body.password || '');
 
     if (!numeroUtenza || !password) {
-      return res.status(400).json({ message: 'Numero utenza e password sono obbligatori.' });
+      return res.status(400).json({ message: 'Codice di accesso e password sono obbligatori.' });
     }
 
     const session = await authenticatePortalUser(numeroUtenza, password);
@@ -58,11 +61,21 @@ async function changeTemporaryPassword(req, res, next) {
 
 async function forgotPassword(req, res, next) {
   try {
-    const resetToken = String(req.body.resetToken || '');
-    const newPassword = String(req.body.password || req.body.newPassword || '');
+    res.set('Cache-Control', 'no-store');
+    const body = req.body ?? {};
+    const suppliedIdm = body.activationCode || normalizePortalCode(body.accessIdentifier || body.numeroUtenza);
+    if (suppliedIdm || body.recoveryCode !== undefined) {
+      const payload = normalizeRegistrationPayload({ ...body, activationCode: suppliedIdm, password: body.password || body.newPassword });
+      const validationError = validatePortalRecoveryPayload(payload);
+      if (validationError) return res.status(400).json({ message: validationError });
+      const { accessIdentifier } = await registerWithActivationCode(payload);
+      return res.json({ accessIdentifier, message: 'Password aggiornata. Accedi con il tuo codice IDM e la nuova password.' });
+    }
+    const resetToken = String(body.resetToken || '');
+    const newPassword = String(body.password || body.newPassword || '');
 
     if (!resetToken) {
-      const payload = normalizeRegistrationPayload(req.body);
+      const payload = normalizeRegistrationPayload(body);
       const validationError = validateIdentityPayload(payload);
 
       if (validationError) {
@@ -70,6 +83,10 @@ async function forgotPassword(req, res, next) {
       }
 
       const result = await verifyPasswordResetIdentity(payload);
+
+      if (!result.ok && result.reason === 'PORTAL_CODE_REQUIRED') {
+        return res.status(409).json({ message: 'Per questo account usa il codice IDM e il codice di recupero fornito da Idromardi.' });
+      }
 
       if (!result.ok && result.reason === 'ACCOUNT_NOT_ACTIVE') {
         return res.status(404).json({
@@ -111,7 +128,7 @@ async function forgotPassword(req, res, next) {
 
 function authVersion(_req, res) {
   return res.json({
-    authFlow: 'numero-utenza-identity-reset',
+    authFlow: 'idm-account-recovery',
     resetEndpoint: '/api/auth/forgot-password',
     requiresEmail: false,
     twoStepPasswordReset: true,

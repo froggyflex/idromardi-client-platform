@@ -1,8 +1,22 @@
+const codePattern = /^[0-9A-HJKMNP-TV-Z]{16}$/;
+
+function formatPortalCode(code) {
+  return typeof code === 'string' && codePattern.test(code) ? `IDM-${code.match(/.{4}/g).join('-')}` : '';
+}
+
+function normalizePortalCode(value) {
+  if (typeof value !== 'string') return '';
+  const compact = value.trim().toUpperCase().replace(/[-\s]/g, '');
+  return compact.startsWith('IDM') ? formatPortalCode(compact.slice(3)) : '';
+}
+
+function normalizeLegacyIdentifier(value) {
+  const compact = String(value || '').replace(/\s/g, '');
+  return /^\d+(?:\/\d+)*$/.test(compact) ? compact : '';
+}
+
 function normalizeAccessIdentifier(value) {
-  return String(value || '')
-    .trim()
-    .replace(/\s/g, '')
-    .replace(/[^0-9/]/g, '');
+  return normalizePortalCode(value) || normalizeLegacyIdentifier(value);
 }
 
 function normalizeFiscalCode(value) {
@@ -21,12 +35,13 @@ function normalizePhone(value) {
 }
 
 function normalizeRegistrationPayload(body) {
-  const activationCode = String(body.activationCode ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  const providedCode = String(body.activationCode ?? '').trim();
+  const activationCode = normalizePortalCode(providedCode) || providedCode;
   const recoveryCode = typeof body.recoveryCode === 'string'
     ? body.recoveryCode.trim().toUpperCase().replace(/[-\s]/g, '') : undefined;
   const mobile = normalizeOptionalText(body.mobile || body.cellulare || body.phone || body.telefono);
   return {
-    numeroUtenza: normalizeAccessIdentifier(body.numeroUtenza),
+    numeroUtenza: normalizeLegacyIdentifier(body.numeroUtenza),
     activationCode,
     recoveryCode: Object.hasOwn(body, 'recoveryCode') ? recoveryCode ?? '' : undefined,
     nome: String(body.nome || '').trim(),
@@ -60,15 +75,18 @@ function validateIdentityPayload(payload) {
 }
 
 function validateRegistrationPayload(payload) {
-  if (payload.recoveryCode != null && (!payload.activationCode || !/^[0-9A-HJKMNP-TV-Z]{16}$/.test(payload.recoveryCode))) {
+  if (payload.recoveryCode !== undefined) return validatePortalRecoveryPayload(payload);
+  return validateActivationIdentity(payload) || validatePassword(payload);
+}
+
+function validatePortalRecoveryPayload(payload) {
+  if (!normalizePortalCode(payload.activationCode) || !payload.recoveryCode || !codePattern.test(payload.recoveryCode)) {
     return 'Inserisci il codice di recupero fornito da Idromardi e il codice IDM della bolletta.';
   }
-  const identityError = payload.activationCode
-    ? validateActivationIdentity(payload)
-    : validateIdentityPayload(payload);
+  return validatePassword(payload);
+}
 
-  if (identityError) return identityError;
-
+function validatePassword(payload) {
   if (String(payload.password || '').length < 8) {
     return 'La password deve avere almeno 8 caratteri.';
   }
@@ -93,10 +111,13 @@ function validateActivationIdentity({ activationCode, nome, cognome, fiscalCode,
 }
 
 module.exports = {
+  formatPortalCode,
   normalizeAccessIdentifier,
+  normalizePortalCode,
   normalizeFiscalCode,
   normalizeRegistrationPayload,
   normalizePhone,
   validateIdentityPayload,
+  validatePortalRecoveryPayload,
   validateRegistrationPayload,
 };

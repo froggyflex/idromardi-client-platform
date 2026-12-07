@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const pool = require('../config/db');
 const { hashPassword } = require('../utils/passwordHash');
-const { normalizeFiscalCode, normalizePhone } = require('../utils/registrationValidation');
+const { normalizeFiscalCode, normalizePhone, normalizePortalCode } = require('../utils/registrationValidation');
 
 function parseNumeroUtenza(numeroUtenza) {
   const prefix = process.env.NUMERO_UTENZA_PREFIX || '400';
@@ -163,25 +163,6 @@ async function assertAccessIdentifierAvailable(connection, accessIdentifier) {
   }
 }
 
-async function assertUtenzeNotAlreadyActivated(connection, match) {
-  const userPlaceholders = match.userIds.map(() => '?').join(', ');
-  const [rows] = await connection.execute(
-    `
-      SELECT id
-      FROM activated_portal_users
-      WHERE id_Condominio = ?
-        AND id_user IN (${userPlaceholders})
-        AND status = 'ACTIVE'
-      LIMIT 1
-    `,
-    [match.idCondominio, ...match.userIds],
-  );
-
-  if (rows.length > 0) {
-    throw Object.assign(new Error('Questa utenza e gia registrata al portale.'), { statusCode: 409 });
-  }
-}
-
 async function withRegistrationTransaction(action) {
   const connection = await pool.getConnection();
   try {
@@ -215,18 +196,6 @@ async function insertPortalAccount(connection, { idCondominio, users, accessIden
   return accountGroupId;
 }
 
-async function createPortalAccount(match, payload) {
-  const accessIdentifier = payload.numeroUtenza;
-  const password = hashPassword(payload.password);
-  return withRegistrationTransaction(async (connection) => {
-    await connection.execute('SELECT id FROM condomini_v2 WHERE id = ? FOR UPDATE', [match.primaryUser.condominio_id]);
-    await assertAccessIdentifierAvailable(connection, accessIdentifier);
-    await assertUtenzeNotAlreadyActivated(connection, match);
-    await insertPortalAccount(connection, { ...match, accessIdentifier, password });
-    return { accessIdentifier };
-  });
-}
-
 function invalidActivation() {
   const message = 'Codice non disponibile o dati dell’intestatario non corrispondenti.';
   return Object.assign(new Error(message), { statusCode: 404, publicMessage: message });
@@ -251,7 +220,7 @@ function matchesHolder(user, payload) {
     (!hasFiscalCode || fiscalCode === payload.fiscalCode));
 }
 
-async function recoverPortalAccount(connection, activation, meterIds, payload) {
+async function recoverPortalAccount(connection, activation, accessIdentifier, payload) {
   const accountGroupId = activation.account_group_id;
   if (!accountGroupId) throw invalidRecovery();
   const digest = crypto.createHash('sha256').update(payload.recoveryCode).digest('hex');
@@ -263,13 +232,12 @@ async function recoverPortalAccount(connection, activation, meterIds, payload) {
   `, [digest, activation.id, accountGroupId]);
   if (!ticket) throw invalidRecovery();
   const [accounts] = await connection.execute(`
-    SELECT id_auto, status, access_identifier FROM activated_portal_users WHERE account_group_id = ? FOR UPDATE
+    SELECT id_auto, status FROM activated_portal_users WHERE account_group_id = ? FOR UPDATE
   `, [accountGroupId]);
   const accountMeters = accounts.map(account => account.id_auto).sort();
-  const accessIdentifier = accounts[0]?.access_identifier;
-  if (!accessIdentifier || accountMeters.length !== meterIds.length ||
-    accountMeters.some((id, index) => id !== meterIds[index]) ||
-    accounts.some(account => account.status !== 'ACTIVE' || account.access_identifier !== accessIdentifier)) {
+  const snapshot = typeof activation.member_ids === 'string' ? JSON.parse(activation.member_ids) : activation.member_ids;
+  if (!accounts.length || !Array.isArray(snapshot) || snapshot.length !== accountMeters.length ||
+    [...snapshot].sort().some((id, index) => id !== accountMeters[index]) || accounts.some(account => account.status !== 'ACTIVE')) {
     throw invalidRecovery();
   }
 
@@ -280,17 +248,19 @@ async function recoverPortalAccount(connection, activation, meterIds, payload) {
   `, [ticket.id]);
   if (consumed.affectedRows !== 1) throw invalidRecovery();
   await connection.execute(`
-    UPDATE activated_portal_users SET password_hash = ?, password_salt = ?, must_change_password = 0,
+    UPDATE activated_portal_users SET password_hash = ?, password_salt = ?, access_identifier = ?, must_change_password = 0,
       temp_password_expires_at = NULL, password_changed_at = NOW(), updated_at = NOW()
     WHERE account_group_id = ? AND status = 'ACTIVE'
-  `, [password.hash, password.salt, accountGroupId]);
+  `, [password.hash, password.salt, accessIdentifier, accountGroupId]);
   return { accessIdentifier, recovered: true };
 }
 
 async function registerWithActivationCode(payload) {
-  const code = payload.activationCode.slice(4).replaceAll('-', '');
   const recovery = Boolean(payload.recoveryCode);
   const unavailable = recovery ? invalidRecovery : invalidActivation;
+  const accessIdentifier = normalizePortalCode(payload.activationCode);
+  if (!accessIdentifier) throw unavailable();
+  const code = accessIdentifier.slice(4).replaceAll('-', '');
   const expectedStatus = recovery ? 'USED' : 'AVAILABLE';
   try {
     const [[location]] = await pool.execute(
@@ -311,6 +281,7 @@ async function registerWithActivationCode(payload) {
         WHERE code = ? AND condominio_id = ? AND current_slot = 1 AND status = ? FOR UPDATE
       `, [code, condominium.id, expectedStatus]);
       if (!activation) throw unavailable();
+      if (recovery) return recoverPortalAccount(connection, activation, accessIdentifier, payload);
       const [meters] = await connection.execute(`
         SELECT u.id AS id_auto, u.id_user, u.Interno, u.Nome, u.Cognome, u.C_F, u.Doppio_Contatore, g.id AS group_ref
         FROM utenze_v2 u
@@ -334,14 +305,12 @@ async function registerWithActivationCode(payload) {
         [...snapshot].sort().some((id, index) => id !== meterIds[index])) throw unavailable();
       const holder = users.find(user => matchesHolder(user, payload));
       if (!holder) throw unavailable();
-      if (recovery) return recoverPortalAccount(connection, activation, meterIds, payload);
 
       const placeholders = meterIds.map(() => '?').join(', ');
       const [[existing]] = await connection.execute(
         `SELECT id FROM activated_portal_users WHERE id_auto IN (${placeholders}) LIMIT 1 FOR UPDATE`, meterIds,
       );
       if (existing) throw invalidActivation();
-      const accessIdentifier = `${process.env.NUMERO_UTENZA_PREFIX || '400'}${condominium.codice}000${holder.id_user}`;
       await assertAccessIdentifierAvailable(connection, accessIdentifier);
       const accountGroupId = await insertPortalAccount(connection, {
         idCondominio: condominium.codice, users, accessIdentifier, password,
@@ -375,7 +344,6 @@ async function registerWithActivationCode(payload) {
 }
 
 module.exports = {
-  createPortalAccount,
   findMatchingUser,
   parseNumeroUtenza,
   registerWithActivationCode,

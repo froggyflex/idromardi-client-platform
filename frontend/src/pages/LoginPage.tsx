@@ -8,6 +8,7 @@ import type { LoginResponse } from '../services/api';
 
 type LoginPageProps = {
   onLogin: (session: LoginResponse) => void;
+  legacyRecovery?: boolean;
 };
 
 type ResetForm = {
@@ -28,14 +29,14 @@ const initialResetForm: ResetForm = {
   mobile: '',
 };
 
-export function LoginPage({ onLogin }: LoginPageProps) {
+export function LoginPage({ onLogin, legacyRecovery: isResetMode = false }: LoginPageProps) {
   const { state } = useLocation();
   const [numeroUtenza, setNumeroUtenza] = useState(() =>
-    typeof state?.numeroUtenza === 'string' ? state.numeroUtenza : '',
+    typeof state?.accessIdentifier === 'string' ? state.accessIdentifier :
+      typeof state?.numeroUtenza === 'string' ? state.numeroUtenza : '',
   );
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [isResetMode, setIsResetMode] = useState(false);
   const [resetForm, setResetForm] = useState(initialResetForm);
   const [resetStep, setResetStep] = useState<'identity' | 'password'>('identity');
   const [resetToken, setResetToken] = useState('');
@@ -50,26 +51,6 @@ export function LoginPage({ onLogin }: LoginPageProps) {
     setResetForm((current) => ({ ...current, [field]: value }));
     setResetStatus('idle');
     setResetMessage('');
-  }
-
-  function openResetMode() {
-    setIsResetMode(true);
-    setResetForm((current) => ({ ...current, numeroUtenza }));
-    setResetStep('identity');
-    setResetToken('');
-    setVerifiedAccessIdentifier('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setResetMessage('');
-    setResetStatus('idle');
-    setError('');
-  }
-
-  function closeResetMode() {
-    setIsResetMode(false);
-    setResetStep('identity');
-    setResetMessage('');
-    setResetStatus('idle');
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -194,7 +175,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                   ? resetStep === 'identity'
                     ? 'Verifica la tua identita con i dati utenza. Dopo il controllo potrai impostare una nuova password.'
                     : 'Identita verificata. Imposta ora la nuova password.'
-                  : 'Inserisci numero utenza e password per consultare consumi, fatture e dettagli del contratto.'}
+                  : 'Usa il codice IDM e la password per consultare consumi, fatture e dettagli dell’utenza.'}
               </p>
             </div>
 
@@ -313,22 +294,24 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                       ? 'Verifica dati'
                       : 'Salva nuova password'}
                 </button>
-                <button className="ghost-button login-submit" type="button" onClick={closeResetMode}>
+                <Link className="ghost-button login-submit" to="/">
                   <ArrowLeft size={18} />
                   Torna all'accesso
-                </button>
+                </Link>
               </form>
             ) : (
               <>
                 <form onSubmit={handleSubmit}>
                   <label>
-                    Numero utenza
+                    Codice di accesso
                     <input
                       inputMode="text"
                       autoComplete="username"
+                      autoCapitalize="characters"
+                      spellCheck={false}
                       value={numeroUtenza}
-                      onChange={(event) => setNumeroUtenza(event.target.value.replace(/\s+/g, ''))}
-                      placeholder="40010001/2"
+                      onChange={(event) => setNumeroUtenza(event.target.value.toUpperCase())}
+                      placeholder="IDM-XXXX-XXXX-XXXX-XXXX"
                       required
                     />
                   </label>
@@ -350,9 +333,9 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                   </button>
                 </form>
                 <div className="login-actions">
-                  <button className="link-button" type="button" onClick={openResetMode}>
+                  <Link className="link-button" to="/recupera-password" state={{ accessIdentifier: numeroUtenza }}>
                     Hai dimenticato la password?
-                  </button>
+                  </Link>
                 </div>
                 <Link className="register-button registration-cta" to="/registrati">
                   <span className="registration-cta-icon"><UserRoundPlus size={23} /></span>

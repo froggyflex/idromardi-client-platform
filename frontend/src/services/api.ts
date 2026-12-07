@@ -215,24 +215,28 @@ export async function updatePortalProfile(
 }
 
 export type RegistrationRequest = {
-  numeroUtenza: string;
-  activationCode?: string;
-  recoveryCode?: string;
+  activationCode: string;
   nome: string;
   cognome: string;
   fiscalCode: string;
-  interno?: string;
-  meterSerial?: string;
   mobile?: string;
   password: string;
 };
 
-export async function requestRegistration(payload: RegistrationRequest): Promise<{ message: string; accessIdentifier: string }> {
+export function requestRegistration(payload: RegistrationRequest) {
+  return requestAccountAccess('/registration/request', payload);
+}
+
+export function recoverPortalPassword(payload: { activationCode: string; recoveryCode: string; password: string }) {
+  return requestAccountAccess('/auth/forgot-password', payload);
+}
+
+async function requestAccountAccess(path: string, payload: object): Promise<{ message: string; accessIdentifier: string }> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), 15000);
 
   try {
-    const response = await fetch(`${API_BASE_URL}/registration/request`, {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -244,7 +248,7 @@ export async function requestRegistration(payload: RegistrationRequest): Promise
     const data = (await response.json()) as { message?: string; accessIdentifier?: string };
 
     if (!response.ok) {
-      throw new Error(data.message || 'Registrazione non riuscita.');
+      throw new Error(data.message || 'Operazione non riuscita.');
     }
 
     return {
