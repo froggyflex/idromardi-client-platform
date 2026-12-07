@@ -54,12 +54,25 @@ export type Reading = {
   value: number;
 };
 
+export type BillSupply = { id: string; interno: string | null };
+
+export type CustomerBill = {
+  id: string;
+  source: 'generated' | 'legacy';
+  period: string;
+  periodKey: string | null;
+  date: string | null;
+  filename: string;
+  supply: BillSupply;
+};
+
 export type PortalData = {
   customer: Customer;
 
   latestInvoice: Invoice | null;   
   invoices: Invoice[];             
   billDocumentRows: InvoiceEmitted[];
+  billSupplies: BillSupply[];
   readings: Reading[];
   serviceNotes: string[];
 };
