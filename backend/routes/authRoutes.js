@@ -1,4 +1,6 @@
 const express = require('express');
+const authenticate = require('../middleware/authMiddleware');
+const { recoveryBridge, clientKey } = require('../services/portalRecoveryBridge');
 const {
   authVersion,
   login,
@@ -11,6 +13,30 @@ const router = express.Router();
 router.get('/version', authVersion);
 router.post('/login', login);
 router.post('/forgot-password', forgotPassword);
+function recoveryRoute(operation, input, signedIn = false) {
+  return async (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const actor = signedIn ? { accountGroupId: req.user.accountGroupId, portalUserId: String(req.user.portalUserId) } : null;
+      const data = await recoveryBridge(operation, actor, input(req, req.body ?? {}));
+      return res.status(signedIn ? 200 : 202).json(data);
+    } catch (error) { return next(error); }
+  };
+}
+
+router.post('/recovery/request', recoveryRoute('portalRecoveryRequest', (req, body) => ({
+  identifier: typeof body.identifier === 'string' ? body.identifier.slice(0, 80) : '',
+  callback: typeof body.callback === 'string' ? body.callback.slice(0, 25) : '',
+  assistance: body.assistance === true, client: clientKey(req.ip),
+})));
+router.get('/recovery/email', authenticate, recoveryRoute('portalRecoveryStatus', () => ({}), true));
+router.post('/recovery/email', authenticate, recoveryRoute('portalRecoveryVerify', (_req, body) => ({
+  email: typeof body.email === 'string' ? body.email.slice(0, 255) : '',
+  password: typeof body.password === 'string' ? body.password.slice(0, 257) : '',
+}), true));
+router.post('/recovery/email/confirm', authenticate, recoveryRoute('portalRecoveryConfirm', (_req, body) => ({
+  code: typeof body.code === 'string' ? body.code.slice(0, 25) : '',
+}), true));
 router.post('/change-temporary-password', changeTemporaryPassword);
 
 module.exports = router;

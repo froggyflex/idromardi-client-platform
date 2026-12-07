@@ -453,7 +453,8 @@ function buildPortalData(rows, invoiceRows = [], billDocumentRows = []) {
       phone: primary.Mobile || "",
       mobile: primary.Mobile || "",
       fiscalCode: primary.C_F || "",
-      accountNo: `IDR-${primary.id_Condominio}-${rows.map((row) => row.id_user).join("/")}`,
+      accountNo: /^IDM-/i.test(primary.access_identifier || "") ? primary.access_identifier
+        : `IDR-${primary.id_Condominio}-${rows.map((row) => row.id_user).join("/")}`,
       meterNo: rows
         .map((row) => row.interno || row.Interno)
         .filter(Boolean)
@@ -500,6 +501,7 @@ async function getRowsByAccountGroupId(accountGroupId) {
         apu.id_auto,
         apu.interno,
         apu.email,
+        apu.access_identifier,
         apu.status,
 
         u.id AS utenza_id,

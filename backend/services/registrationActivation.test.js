@@ -25,7 +25,7 @@ function fixture({ stale = false, existing = false, failHistory = false, fiscalC
   }));
   const secretHash = createHash('sha256').update('0123456789ABCDEF').digest('hex');
   let state = { used: recovery, members: [], history: [], phones: { a: '', b: '3331000000' } };
-  if (recovery) Object.assign(state, { ticketUsed: false, password: 'old-password' });
+  if (recovery) Object.assign(state, { ticketUsed: false, otherTicketsRevoked: false, assistanceClosed: false, password: 'old-password' });
   let snapshot;
   const pool = {
     async execute(_query, [code, status]) {
@@ -47,7 +47,13 @@ function fixture({ stale = false, existing = false, failHistory = false, fiscalC
           if (sql.includes('SELECT id_auto, status FROM')) return [meters.map(user => ({ id_auto: user.id_auto,
             status: disabled ? 'DISABLED' : 'ACTIVE' }))];
           if (sql.includes('UPDATE portal_password_recovery')) {
-            state.ticketUsed = true;
+            if (sql.includes('SET used_at')) state.ticketUsed = true;
+            else state.otherTicketsRevoked = true;
+            return [{ affectedRows: 1 }];
+          }
+          if (sql.includes('UPDATE portal_recovery_requests')) {
+            assert.deepEqual(params, [activation.id]);
+            state.assistanceClosed = true;
             return [{ affectedRows: 1 }];
           }
           if (sql.includes('UPDATE activated_portal_users')) {
@@ -111,6 +117,8 @@ test('IDM and one-time recovery update the same account even if its meters are b
   assert.deepEqual(await data.register(input), { accessIdentifier: 'IDM-ABCD-EFGH-JKMN-PQRS', recovered: true });
   assert.equal(data.state().password, 'test-hash');
   assert.equal(data.state().ticketUsed, true);
+  assert.equal(data.state().otherTicketsRevoked, true);
+  assert.equal(data.state().assistanceClosed, true);
   assert.deepEqual(data.state().members, []);
   assert.deepEqual(data.state().history, []);
   await assert.rejects(data.register(input), { statusCode: 404 });
@@ -122,6 +130,8 @@ test('recovery rejects expired, disabled or changed accounts and rolls back tick
     const data = fixture({ ...options, recovery: true });
     await assert.rejects(data.register(input), { statusCode: options.failPasswordWrite ? 503 : 404 });
     assert.equal(data.state().ticketUsed, false);
+    assert.equal(data.state().otherTicketsRevoked, false);
+    assert.equal(data.state().assistanceClosed, false);
     assert.equal(data.state().password, 'old-password');
   }
   assert.match(validateRegistrationPayload({ ...payload, recoveryCode: '' }), /codice di recupero/);

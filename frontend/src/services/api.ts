@@ -274,6 +274,33 @@ export function recoverPortalPassword(payload: { activationCode: string; recover
   return requestAccountAccess('/auth/forgot-password', payload);
 }
 
+type RecoveryAddress = { email: string; verified: boolean; pendingEmail: string };
+
+async function recoveryApi<T>(path: string, payload?: object, token?: string): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}/auth/recovery/${path}`, {
+    method: payload ? 'POST' : 'GET',
+    headers: {
+      ...(payload ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: payload ? JSON.stringify(payload) : undefined,
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || 'Servizio di recupero temporaneamente non disponibile.');
+  return data as T;
+}
+
+export function requestPortalRecovery(identifier: string, callback: string, assistance = false) {
+  return recoveryApi<{ accepted: boolean }>('request', { identifier, callback, assistance });
+}
+
+export const getRecoveryEmail = (token: string) => recoveryApi<RecoveryAddress>('email', undefined, token);
+export const startRecoveryEmail = (token: string, email: string, password: string) =>
+  recoveryApi<{ email: string }>('email', { email, password }, token);
+export const confirmRecoveryEmail = (token: string, code: string) =>
+  recoveryApi<{ verified: boolean }>('email/confirm', { code }, token);
+
 async function requestAccountAccess(path: string, payload: object): Promise<{ message: string; accessIdentifier: string }> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), 15000);

@@ -175,9 +175,15 @@ app.get("/api/debug/storage", (_req, res) => {
 /* =========================
    ERROR HANDLER
 ========================= */
-app.use((err, _req, res, _next) => {
-  console.error(err);
-  logToFile("ERROR: " + err.message);
+app.use((err, req, res, _next) => {
+  if (req.path.startsWith("/api/auth/")) {
+    const category = err.code || err.type || err.name;
+    console.error("[Portal authentication]", category);
+    logToFile("AUTH ERROR: " + category);
+  } else {
+    console.error(err);
+    logToFile("ERROR: " + err.message);
+  }
 
   res.status(err.statusCode || 500).json({
     message: err.publicMessage || "Errore interno del server.",

@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { MapPin, Phone, Save, User } from "lucide-react";
 import { getCurrentPortalUser, updatePortalProfile } from "../services/api";
 import type { PortalData, PortalProfileUpdate } from "../types/portal";
+import { RecoveryEmailSettings } from "../components/RecoveryEmailSettings";
 
 export function ProfilePage() {
   const [data, setData] = useState<PortalData | null>(null);
@@ -194,6 +195,7 @@ export function ProfilePage() {
             </button>
           </form>
         </section>
+        {customer.accountNo && /^IDM[-\s]/i.test(customer.accountNo) && <RecoveryEmailSettings token={token} />}
       </div>
     </main>
   );

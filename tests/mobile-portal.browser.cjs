@@ -27,7 +27,7 @@ async function main() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
-  const errors = [], unexpected = [], chatCalls = [], registrations = [];
+  const errors = [], unexpected = [], chatCalls = [], registrations = [], recoveryCalls = [];
   let manyBills = false, noBills = false, failChat = false, failBillList = false;
   async function newPage(auth = true) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
@@ -67,6 +67,20 @@ async function main() {
           if (failChat) { failChat = false; status = 503; json = { message: 'Servizio temporaneamente non disponibile.' }; }
           else json = { answer: 'La tua ultima bolletta è di 926,30 €. Il PDF si trova nella sezione Bollette.' };
         } else if (url.pathname.endsWith('/registration/request')) { registrations.push(request.postDataJSON()); json = { message: 'Account creato correttamente.', accessIdentifier: 'IDM-002684' }; }
+        else if (url.pathname.endsWith('/auth/recovery/request')) {
+          recoveryCalls.push(request.postDataJSON());
+          status = 202; json = { accepted: true };
+        } else if (url.pathname.endsWith('/auth/forgot-password')) {
+          recoveryCalls.push(request.postDataJSON());
+          json = { message: 'Password aggiornata.', accessIdentifier: 'IDM-ABCD-EFGH-JKMN-PQRS' };
+        } else if (url.pathname.endsWith('/auth/recovery/email')) {
+          assert.equal(request.headers().authorization, 'Bearer mobile-ui-test');
+          json = request.method() === 'GET' ? { email: '', verified: false, pendingEmail: '' } : { email: request.postDataJSON().email };
+        } else if (url.pathname.endsWith('/auth/recovery/email/confirm')) {
+          assert.equal(request.headers().authorization, 'Bearer mobile-ui-test');
+          assert.equal(request.postDataJSON().code, 'ABCD-EFGH-JKMN-PQRS');
+          json = { verified: true };
+        }
         else { unexpected.push(url.pathname); json = {}; }
         return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(json) });
       }
@@ -160,6 +174,38 @@ async function main() {
     await publicPage.getByLabel('Password', { exact: true }).fill('Prova123!'); await publicPage.getByRole('button', { name: 'Mostra password' }).click(); assert.equal(await publicPage.getByLabel('Password', { exact: true }).getAttribute('type'), 'text');
     await publicPage.getByLabel('Conferma password', { exact: true }).fill('Diversa123!'); await publicPage.getByRole('button', { name: 'Registrati', exact: true }).click(); await publicPage.getByRole('alert').filter({ hasText: 'Le password non coincidono.' }).waitFor(); assert.equal(registrations.length, 0);
     await publicPage.getByLabel('Conferma password', { exact: true }).fill('Prova123!'); await publicPage.getByRole('button', { name: 'Registrati', exact: true }).click(); await publicPage.getByRole('button', { name: 'Account creato' }).waitFor(); assert.equal(registrations.length, 1); assert(await publicPage.getByRole('button', { name: 'Account creato' }).isDisabled());
+    await publicPage.goto(origin + '/recupera-password');
+    await publicPage.getByRole('heading', { name: 'Recupera la password' }).waitFor();
+    const identifier = 'IDM-ABCD-EFGH-JKMN-PQRS';
+    await publicPage.getByLabel('Codice portale (IDM)').fill(identifier);
+    await publicPage.getByRole('button', { name: 'Richiedi codice di recupero' }).click();
+    await publicPage.getByText(/Se il codice è collegato a un account attivo con email verificata/).waitFor();
+    assert.deepEqual(recoveryCalls[0], { identifier, callback: '', assistance: false });
+    await publicPage.getByRole('button', { name: 'Non accedi all’email? Richiedi assistenza' }).click();
+    await publicPage.getByLabel('Recapito per l’assistenza').fill('+39 3331234567');
+    await publicPage.getByRole('button', { name: 'Invia richiesta a Idromardi' }).click();
+    await publicPage.getByText(/Idromardi riceverà la richiesta e potrà ricontattarti/).waitFor();
+    assert.deepEqual(recoveryCalls[1], { identifier, callback: '+39 3331234567', assistance: true });
+    await publicPage.getByRole('button', { name: 'Ho già il codice di recupero' }).click();
+    const resetCode = 'ABCD-EFGH-JKMN-PQRS';
+    await publicPage.getByLabel('Codice di recupero', { exact: true }).fill(resetCode);
+    await publicPage.getByLabel('Password', { exact: true }).fill('NuovaProva123!');
+    await publicPage.getByLabel('Conferma password', { exact: true }).fill('NuovaProva123!');
+    await publicPage.getByRole('button', { name: 'Salva nuova password' }).click();
+    await publicPage.getByRole('button', { name: 'Password aggiornata' }).waitFor();
+    assert.deepEqual(recoveryCalls[2], { activationCode: identifier, recoveryCode: resetCode, password: 'NuovaProva123!' });
+    await noOverflow(publicPage, 'Recovery'); await screenshot(publicPage, 'recovery-390', true);
+    fixture.customer.accountNo = identifier;
+    const signedIn = await newPage();
+    await signedIn.goto(origin + '/portal');
+    await signedIn.locator('.sidebar nav a').filter({ hasText: 'Profilo' }).click();
+    await signedIn.getByLabel('Indirizzo email').fill('verify@example.test');
+    await signedIn.getByLabel('Password attuale').fill('NuovaProva123!');
+    await signedIn.getByRole('button', { name: 'Invia codice di verifica' }).click();
+    await signedIn.getByLabel('Codice inviato a verify@example.test').fill(resetCode);
+    await signedIn.getByRole('button', { name: 'Conferma email' }).click();
+    await signedIn.getByText('Email di recupero confermata.').waitFor();
+    await noOverflow(signedIn, 'Recovery email settings');
     assert.deepEqual(errors, [], 'Browser exceptions'); assert.deepEqual(unexpected, [], 'Unexpected API requests');
     console.log('PASS: 6 responsive viewports; chat open/reply/retry/focus/navigation/keyboard; invoice anchors/downloads/pagination/search; profile/requests; registration validation/success. All APIs simulated.');
     console.log(`Screenshots: ${out}`);

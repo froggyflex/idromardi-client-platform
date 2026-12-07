@@ -202,7 +202,7 @@ function invalidActivation() {
 }
 
 function invalidRecovery() {
-  const message = 'Dati o codice di recupero non validi. Se il codice è scaduto, chiedine uno nuovo a Idromardi.';
+  const message = 'Dati o codice di recupero non validi. Se il codice è scaduto, richiedine uno nuovo.';
   return Object.assign(new Error(message), { statusCode: 404, publicMessage: message });
 }
 
@@ -223,14 +223,6 @@ function matchesHolder(user, payload) {
 async function recoverPortalAccount(connection, activation, accessIdentifier, payload) {
   const accountGroupId = activation.account_group_id;
   if (!accountGroupId) throw invalidRecovery();
-  const digest = crypto.createHash('sha256').update(payload.recoveryCode).digest('hex');
-  const [[ticket]] = await connection.execute(`
-    SELECT id FROM portal_password_recovery
-    WHERE secret_hash = ? AND code_id = ? AND account_group_id = ?
-      AND expires_at > UTC_TIMESTAMP(3) AND used_at IS NULL AND revoked_at IS NULL
-    FOR UPDATE
-  `, [digest, activation.id, accountGroupId]);
-  if (!ticket) throw invalidRecovery();
   const [accounts] = await connection.execute(`
     SELECT id_auto, status FROM activated_portal_users WHERE account_group_id = ? FOR UPDATE
   `, [accountGroupId]);
@@ -240,6 +232,14 @@ async function recoverPortalAccount(connection, activation, accessIdentifier, pa
     [...snapshot].sort().some((id, index) => id !== accountMeters[index]) || accounts.some(account => account.status !== 'ACTIVE')) {
     throw invalidRecovery();
   }
+  const digest = crypto.createHash('sha256').update(payload.recoveryCode).digest('hex');
+  const [[ticket]] = await connection.execute(`
+    SELECT id FROM portal_password_recovery
+    WHERE secret_hash = ? AND code_id = ? AND account_group_id = ?
+      AND expires_at > UTC_TIMESTAMP(3) AND used_at IS NULL AND revoked_at IS NULL
+    FOR UPDATE
+  `, [digest, activation.id, accountGroupId]);
+  if (!ticket) throw invalidRecovery();
 
   const password = hashPassword(payload.password);
   const [consumed] = await connection.execute(`
@@ -252,6 +252,10 @@ async function recoverPortalAccount(connection, activation, accessIdentifier, pa
       temp_password_expires_at = NULL, password_changed_at = NOW(), updated_at = NOW()
     WHERE account_group_id = ? AND status = 'ACTIVE'
   `, [password.hash, password.salt, accessIdentifier, accountGroupId]);
+  await connection.execute(`UPDATE portal_password_recovery SET revoked_at = UTC_TIMESTAMP(3)
+    WHERE code_id = ? AND used_at IS NULL AND revoked_at IS NULL`, [activation.id]);
+  await connection.execute(`UPDATE portal_recovery_requests SET closed_at = UTC_TIMESTAMP(3)
+    WHERE code_id = ? AND closed_at IS NULL`, [activation.id]);
   return { accessIdentifier, recovered: true };
 }
 
