@@ -1,6 +1,8 @@
 const jwt = require("jsonwebtoken");
+const pool = require("../config/db");
+const { passwordRevision } = require("../utils/passwordHash");
 
-function authMiddleware(req, res, next) {
+async function authMiddleware(req, res, next) {
   const authHeader = req.headers.authorization;
 
   if (!authHeader) {
@@ -13,13 +15,27 @@ function authMiddleware(req, res, next) {
     return res.status(401).json({ message: "Formato token non valido." });
   }
 
+  let decoded;
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    decoded = jwt.verify(token, process.env.JWT_SECRET);
     // Password-reset tokens are not portal sessions.
     if (decoded.purpose || !decoded.accountGroupId || !decoded.portalUserId) {
       return res.status(401).json({ message: "Sessione non valida." });
     }
 
+  } catch {
+    return res.status(401).json({ message: "Token non valido o scaduto." });
+  }
+
+  try {
+    const [[account]] = await pool.execute(`
+      SELECT password_salt, UNIX_TIMESTAMP(password_changed_at) AS changed_at
+      FROM activated_portal_users WHERE id = ? AND account_group_id = ?
+    `, [decoded.portalUserId, decoded.accountGroupId]);
+    const current = account?.password_salt && (decoded.passwordRevision
+      ? decoded.passwordRevision === passwordRevision(account.password_salt)
+      : Number.isFinite(decoded.iat) && (!account.changed_at || decoded.iat > Number(account.changed_at)));
+    if (!current) return res.status(401).json({ message: "Sessione scaduta. Accedi di nuovo." });
     req.user = {
       portalUserId: decoded.portalUserId,
       accountGroupId: decoded.accountGroupId,
@@ -30,10 +46,11 @@ function authMiddleware(req, res, next) {
       phone: decoded.phone,
     };
 
-    return next();
-  } catch {
-    return res.status(401).json({ message: "Token non valido o scaduto." });
+  } catch (error) {
+    console.error("[Portal session check]", error.code || error.name);
+    return res.status(503).json({ message: "Accesso al portale temporaneamente non disponibile." });
   }
+  return next();
 }
 
 module.exports = authMiddleware;

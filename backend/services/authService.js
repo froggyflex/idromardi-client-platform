@@ -1,5 +1,5 @@
 const pool = require('../config/db');
-const { hashPassword, verifyPassword } = require('../utils/passwordHash');
+const { hashPassword, passwordRevision, verifyPassword } = require('../utils/passwordHash');
 const { normalizeAccessIdentifier } = require('../utils/registrationValidation');
 const { findMatchingUser } = require('./registrationService');
 const jwt = require('jsonwebtoken');
@@ -13,6 +13,7 @@ function createSession(user) {
     {
       portalUserId: user.portalUserId,
       accountGroupId: user.accountGroupId,
+      passwordRevision: passwordRevision(user.passwordSalt),
       temporaryPassword: Boolean(user.mustChangePassword),
       idAuto: user.idAuto,
       accessIdentifier: user.accessIdentifier,
@@ -104,6 +105,7 @@ async function authenticatePortalUser(identifier, password) {
     phone: matchedUser.phone,
     accessIdentifier: matchedUser.access_identifier,
     mustChangePassword: matchedUser.must_change_password,
+    passwordSalt: matchedUser.password_salt,
   });
 }
 
@@ -117,7 +119,7 @@ async function updateTemporaryPassword(identifier, currentPassword, newPassword)
   const decoded = jwt.verify(session.token, process.env.JWT_SECRET);
   const { hash, salt } = hashPassword(newPassword);
 
-  await pool.execute(
+  const [changed] = await pool.execute(
     `
       UPDATE activated_portal_users
       SET
@@ -129,9 +131,11 @@ async function updateTemporaryPassword(identifier, currentPassword, newPassword)
         updated_at = NOW()
       WHERE account_group_id = ?
         AND status = 'ACTIVE'
+        AND SHA2(password_salt, 256) = ?
     `,
-    [hash, salt, decoded.accountGroupId],
+    [hash, salt, decoded.accountGroupId, decoded.passwordRevision],
   );
+  if (!changed.affectedRows) return null;
 
   return createSession({
     portalUserId: decoded.portalUserId,
@@ -141,6 +145,7 @@ async function updateTemporaryPassword(identifier, currentPassword, newPassword)
     phone: decoded.phone,
     accessIdentifier: decoded.accessIdentifier,
     mustChangePassword: false,
+    passwordSalt: salt,
   });
 }
 
@@ -154,7 +159,7 @@ async function verifyPasswordResetIdentity(payload) {
 
   const [rows] = await pool.execute(
     `
-      SELECT account_group_id, id, id_auto, email, '' AS phone, access_identifier
+      SELECT account_group_id, id, id_auto, email, '' AS phone, access_identifier, password_salt
       FROM activated_portal_users
       WHERE (
           access_identifier = ?
@@ -170,7 +175,7 @@ async function verifyPasswordResetIdentity(payload) {
     [accessIdentifier, match.idCondominio, ...match.userIds],
   );
 
-  if (!rows.length) {
+  if (!rows[0]?.password_salt) {
     return { ok: false, reason: 'ACCOUNT_NOT_ACTIVE' };
   }
 
@@ -180,6 +185,7 @@ async function verifyPasswordResetIdentity(payload) {
       purpose: 'password_reset',
       portalUserId: user.id,
       accountGroupId: user.account_group_id,
+      passwordRevision: passwordRevision(user.password_salt),
       idAuto: user.id_auto,
       email: user.email || '',
       phone: user.phone || '',
@@ -205,13 +211,13 @@ async function resetPasswordWithToken(resetToken, newPassword) {
     return null;
   }
 
-  if (decoded.purpose !== 'password_reset' || !decoded.accountGroupId) {
+  if (decoded.purpose !== 'password_reset' || !decoded.accountGroupId || !decoded.passwordRevision) {
     return null;
   }
 
   const { hash, salt } = hashPassword(newPassword);
 
-  await pool.execute(
+  const [changed] = await pool.execute(
     `
       UPDATE activated_portal_users
       SET
@@ -224,9 +230,11 @@ async function resetPasswordWithToken(resetToken, newPassword) {
         updated_at = NOW()
       WHERE account_group_id = ?
         AND status = 'ACTIVE'
+        AND SHA2(password_salt, 256) = ?
     `,
-    [hash, salt, decoded.accessIdentifier, decoded.accountGroupId],
+    [hash, salt, decoded.accessIdentifier, decoded.accountGroupId, decoded.passwordRevision],
   );
+  if (!changed.affectedRows) return null;
 
   return createSession({
     portalUserId: decoded.portalUserId,
@@ -236,6 +244,7 @@ async function resetPasswordWithToken(resetToken, newPassword) {
     phone: decoded.phone,
     accessIdentifier: decoded.accessIdentifier,
     mustChangePassword: false,
+    passwordSalt: salt,
   });
 }
 

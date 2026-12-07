@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const Module = require('node:module');
 const test = require('node:test');
@@ -11,21 +12,25 @@ const payload = normalizeRegistrationPayload({
   password: 'passphrase for tests',
 });
 
-function fixture({ stale = false, existing = false, failHistory = false, fiscalCode = '' } = {}) {
+function fixture({ stale = false, existing = false, failHistory = false, fiscalCode = '', recovery = false, expired = false,
+  disabled = false, failPasswordWrite = false } = {}) {
   const activation = {
     id: 'code-row', subject_type: 'BILLING_GROUP', subject_ref: 'group',
+    account_group_id: recovery ? 'account-original' : null,
     member_ids: JSON.stringify(stale ? ['a'] : ['a', 'b']),
   };
   const meters = [1, 2].map((id, index) => ({
     id_auto: ['a', 'b'][index], id_user: id, Interno: id, Nome: 'Maria-Elena', Cognome: "D’Àngelo",
     group_ref: 'group', Doppio_Contatore: 'SI', C_F: fiscalCode,
   }));
-  let state = { used: false, members: [], history: [], phones: { a: '', b: '3331000000' } };
+  const secretHash = createHash('sha256').update('0123456789ABCDEF').digest('hex');
+  let state = { used: recovery, members: [], history: [], phones: { a: '', b: '3331000000' } };
+  if (recovery) Object.assign(state, { ticketUsed: false, password: 'old-password' });
   let snapshot;
   const pool = {
-    async execute(_query, [code]) {
+    async execute(_query, [code, status]) {
       assert.equal(code, 'ABCDEFGHJKMNPQRS');
-      return [state.used ? [] : [{ condominio_id: 'condominium' }]];
+      return [(state.used ? 'USED' : 'AVAILABLE') === status ? [{ condominio_id: 'condominium' }] : []];
     },
     async getConnection() {
       return {
@@ -35,8 +40,22 @@ function fixture({ stale = false, existing = false, failHistory = false, fiscalC
         release() {},
         async execute(sql, params) {
           if (sql.includes('FROM condomini_v2')) return [[{ id: 'condominium', codice: 70 }]];
-          if (sql.includes('FROM portal_activation_codes')) return [state.used ? [] : [activation]];
+          if (sql.includes('FROM portal_activation_codes')) return [(state.used ? 'USED' : 'AVAILABLE') === params[2] ? [activation] : []];
           if (sql.includes('FROM utenze_v2')) return [meters];
+          if (sql.includes('FROM portal_password_recovery')) return [[...(!expired && !state.ticketUsed && params[0] === secretHash &&
+            params[1] === activation.id && params[2] === activation.account_group_id ? [{ id: 'ticket' }] : [])]];
+          if (sql.includes('SELECT id_auto, status, access_identifier')) return [meters.map(user => ({ id_auto: user.id_auto,
+            status: disabled ? 'DISABLED' : 'ACTIVE', access_identifier: 'original-identifier' }))];
+          if (sql.includes('UPDATE portal_password_recovery')) {
+            state.ticketUsed = true;
+            return [{ affectedRows: 1 }];
+          }
+          if (sql.includes('UPDATE activated_portal_users')) {
+            if (failPasswordWrite) throw Object.assign(new Error('Simulated password write failure'), { code: 'TEST_PASSWORD' });
+            assert.equal(params[2], 'account-original');
+            state.password = params[0];
+            return [{ affectedRows: 2 }];
+          }
           if (sql.includes('WHERE id_auto IN')) return [existing ? [{ id: 1 }] : []];
           if (sql.includes('WHERE access_identifier = ?')) return [[]];
           if (sql.includes('INSERT INTO activated_portal_users')) state.members.push(params);
@@ -79,6 +98,32 @@ test('one code creates one account for both meters, records its use and rejects 
   assert.equal(history.length, 1);
   assert.deepEqual(data.state().phones, { a: '', b: '3331000000' });
   await assert.rejects(data.register(payload), { statusCode: 404 });
+});
+
+test('the original QR and a one-time recovery code update an existing group without recreating it', async () => {
+  const input = normalizeRegistrationPayload({ ...payload, recoveryCode: '0123-4567-89ab-cdef' });
+  assert.equal(validateRegistrationPayload(input), null);
+  const data = fixture({ recovery: true });
+  await assert.rejects(data.register(payload), { statusCode: 404 });
+  await assert.rejects(data.register({ ...input, recoveryCode: '0000000000000000' }), { statusCode: 404 });
+  assert.equal(data.state().password, 'old-password');
+  assert.deepEqual(await data.register(input), { accessIdentifier: 'original-identifier', recovered: true });
+  assert.equal(data.state().password, 'test-hash');
+  assert.equal(data.state().ticketUsed, true);
+  assert.deepEqual(data.state().members, []);
+  assert.deepEqual(data.state().history, []);
+  await assert.rejects(data.register(input), { statusCode: 404 });
+});
+
+test('recovery rejects expired, disabled or changed accounts and rolls back ticket use on a write failure', async () => {
+  const input = { ...payload, recoveryCode: '0123456789ABCDEF' };
+  for (const options of [{ expired: true }, { disabled: true }, { stale: true }, { failPasswordWrite: true }]) {
+    const data = fixture({ ...options, recovery: true });
+    await assert.rejects(data.register(input), { statusCode: options.failPasswordWrite ? 503 : 404 });
+    assert.equal(data.state().ticketUsed, false);
+    assert.equal(data.state().password, 'old-password');
+  }
+  assert.match(validateRegistrationPayload({ ...payload, recoveryCode: '' }), /codice di recupero/);
 });
 
 test('rejects changed groups, existing accounts and mismatched holder data without consuming the code', async () => {

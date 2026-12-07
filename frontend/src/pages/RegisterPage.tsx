@@ -49,7 +49,17 @@ function RegistrationForm({ registrationFragment }: { registrationFragment: stri
   const [message, setMessage] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState('');
   const usesLegacyNumber = /^[0-9][0-9/]*$/.test(form.numeroUtenza);
+
+  function switchMode() {
+    setRecoveryMode(value => !value);
+    setRecoveryCode('');
+    setForm(current => ({ ...current, password: '', confirmPassword: '' }));
+    setStatus('idle');
+    setMessage('');
+  }
 
   function updateField(field: keyof RegisterForm, value: string) {
     setForm((currentForm) => ({ ...currentForm, [field]: value }));
@@ -72,14 +82,15 @@ function RegistrationForm({ registrationFragment }: { registrationFragment: stri
 
     try {
       const result = await requestRegistration({
-        numeroUtenza: usesLegacyNumber ? form.numeroUtenza : '',
-        activationCode: usesLegacyNumber ? undefined : form.numeroUtenza,
+        numeroUtenza: usesLegacyNumber && !recoveryMode ? form.numeroUtenza : '',
+        activationCode: !usesLegacyNumber || recoveryMode ? form.numeroUtenza : undefined,
+        recoveryCode: recoveryMode ? recoveryCode : undefined,
         nome: form.nome,
         cognome: form.cognome,
         fiscalCode: form.fiscalCode,
         interno: form.interno,
         meterSerial: form.meterSerial,
-        mobile: form.mobile,
+        mobile: recoveryMode ? undefined : form.mobile,
         password: form.password,
       });
       setAccountNumber(usesLegacyNumber ? '' : result.accessIdentifier);
@@ -90,7 +101,7 @@ function RegistrationForm({ registrationFragment }: { registrationFragment: stri
       setMessage(
         caughtError instanceof Error
           ? caughtError.message
-          : 'Non e stato possibile creare l account.',
+          : recoveryMode ? 'Non è stato possibile aggiornare la password.' : 'Non è stato possibile creare l’account.',
       );
     }
   }
@@ -118,12 +129,17 @@ function RegistrationForm({ registrationFragment }: { registrationFragment: stri
             Torna al login
           </Link>
           <div>
-            <p className="eyebrow">Nuovo accesso</p>
-            <h2>Crea il tuo account</h2>
-            <p>
+            <p className="eyebrow">{recoveryMode ? 'Recupero accesso' : 'Nuovo accesso'}</p>
+            <h2>{recoveryMode ? 'Scegli una nuova password' : 'Crea il tuo account'}</h2>
+            {recoveryMode ? <p>Usa il codice IDM della bolletta e il codice di recupero fornito da Idromardi.</p> : <p>
               Usa il codice utenza Idromardi riportato sulla bolletta.
               Inserisci i dati dell’intestatario per verificare la fornitura.
-            </p>
+            </p>}
+            {status !== 'success' && (!usesLegacyNumber || recoveryMode) && (
+              <button type="button" className="back-link" disabled={status === 'submitting'} onClick={switchMode}>
+                {recoveryMode ? 'Torna alla registrazione' : 'Recupera password'}
+              </button>
+            )}
           </div>
           <form onSubmit={handleSubmit}>
             <h3 className="registration-step"><span>1</span>I dati della tua utenza</h3>
@@ -167,16 +183,24 @@ function RegistrationForm({ registrationFragment }: { registrationFragment: stri
             </div>
             <div className="form-grid">
               <label>
-                {usesLegacyNumber ? 'Codice fiscale' : 'Codice fiscale (se presente in archivio)'}
+                {usesLegacyNumber && !recoveryMode ? 'Codice fiscale' : 'Codice fiscale (se presente in archivio)'}
                 <input
                   value={form.fiscalCode}
                   autoCapitalize="characters"
                   onChange={(event) => updateField('fiscalCode', event.target.value.toUpperCase())}
                   placeholder="Il tuo codice fiscale"
-                  required={usesLegacyNumber}
+                  required={usesLegacyNumber && !recoveryMode}
                 />
               </label>
-              <label>
+              {recoveryMode ? <label>
+                Codice di recupero
+                <input value={recoveryCode} onChange={(event) => {
+                  setRecoveryCode(event.target.value.toUpperCase());
+                  setStatus('idle');
+                  setMessage('');
+                }} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false}
+                maxLength={24} pattern="[0-9A-HJKMNP-TV-Z]{4}(?:(?:-| )?[0-9A-HJKMNP-TV-Z]{4}){3}" required />
+              </label> : <label>
                 Cellulare (opzionale)
                 <input
                   type="tel"
@@ -186,9 +210,9 @@ function RegistrationForm({ registrationFragment }: { registrationFragment: stri
                   placeholder="Es. 370..."
                   maxLength={32}
                 />
-              </label>
+              </label>}
             </div>
-            {usesLegacyNumber && (
+            {usesLegacyNumber && !recoveryMode && (
               <div className="form-grid">
                 <label>
                   Interno (opzionale)
@@ -246,8 +270,8 @@ function RegistrationForm({ registrationFragment }: { registrationFragment: stri
               {status === 'submitting'
                 ? 'Verifica in corso...'
                 : status === 'success'
-                  ? 'Account creato'
-                  : 'Registrati'}
+                  ? recoveryMode ? 'Password aggiornata' : 'Account creato'
+                  : recoveryMode ? 'Salva nuova password' : 'Registrati'}
             </button>
             {status === 'success' && (
               <>
