@@ -31,17 +31,25 @@ const initialForm: RegisterForm = {
 
 export function RegisterPage() {
   const { hash } = useLocation();
+  return <RegistrationForm key={hash} registrationFragment={hash} />;
+}
+
+function RegistrationForm({ registrationFragment }: { registrationFragment: string }) {
   const [form, setForm] = useState(() => {
-    const code = new URLSearchParams(hash.slice(1)).get('codice')?.toUpperCase() ?? '';
-    return /^IDM(?:-[0-9A-HJKMNP-TV-Z]{4}){4}$/.test(code)
-      ? { ...initialForm, numeroUtenza: code }
-      : initialForm;
+    const params = new URLSearchParams(registrationFragment.slice(1));
+    const code = params.get('codice')?.trim().toUpperCase() ?? '';
+    if (!/^IDM(?:-[0-9A-HJKMNP-TV-Z]{4}){4}$/.test(code)) return initialForm;
+    const name = (key: 'nome' | 'cognome') => {
+      const value = params.get(key)?.normalize('NFC').trim() ?? '';
+      return value.length <= 120 && !/\p{Cc}/u.test(value) ? value : '';
+    };
+    return { ...initialForm, numeroUtenza: code, nome: name('nome'), cognome: name('cognome') };
   });
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const hasActivationCode = /^IDM/i.test(form.numeroUtenza);
+  const usesLegacyNumber = /^[0-9][0-9/]*$/.test(form.numeroUtenza);
 
   function updateField(field: keyof RegisterForm, value: string) {
     setForm((currentForm) => ({ ...currentForm, [field]: value }));
@@ -64,8 +72,8 @@ export function RegisterPage() {
 
     try {
       const result = await requestRegistration({
-        numeroUtenza: hasActivationCode ? '' : form.numeroUtenza,
-        activationCode: hasActivationCode ? form.numeroUtenza : undefined,
+        numeroUtenza: usesLegacyNumber ? form.numeroUtenza : '',
+        activationCode: usesLegacyNumber ? undefined : form.numeroUtenza,
         nome: form.nome,
         cognome: form.cognome,
         fiscalCode: form.fiscalCode,
@@ -74,7 +82,7 @@ export function RegisterPage() {
         mobile: form.mobile,
         password: form.password,
       });
-      setAccountNumber(hasActivationCode ? result.accessIdentifier : '');
+      setAccountNumber(usesLegacyNumber ? '' : result.accessIdentifier);
       setStatus('success');
       setMessage(result.message);
     } catch (caughtError) {
@@ -113,22 +121,24 @@ export function RegisterPage() {
             <p className="eyebrow">Nuovo accesso</p>
             <h2>Crea il tuo account</h2>
             <p>
-              Usa il codice utenza Idromardi o il numero utenza riportato sulla bolletta.
+              Usa il codice utenza Idromardi riportato sulla bolletta.
               Inserisci i dati dell’intestatario per verificare la fornitura.
             </p>
           </div>
           <form onSubmit={handleSubmit}>
             <h3 className="registration-step"><span>1</span>I dati della tua utenza</h3>
             <label>
-              Codice utenza Idromardi o numero utenza
+              Codice utenza Idromardi
               <input
                 inputMode="text"
-                autoComplete="username"
+                autoComplete={usesLegacyNumber ? 'username' : 'off'}
+                autoCapitalize="characters"
+                spellCheck={false}
                 value={form.numeroUtenza}
                 onChange={(event) =>
                   updateField('numeroUtenza', event.target.value.replace(/\s+/g, '').toUpperCase())
                 }
-                placeholder="IDM-… oppure 40010001/2"
+                placeholder="IDM-XXXX-XXXX-XXXX-XXXX"
                 maxLength={80}
                 required
               />
@@ -155,17 +165,30 @@ export function RegisterPage() {
                 />
               </label>
             </div>
-            <label>
-              {hasActivationCode ? 'Codice fiscale (se presente in archivio)' : 'Codice fiscale'}
-              <input
-                value={form.fiscalCode}
-                autoCapitalize="characters"
-                onChange={(event) => updateField('fiscalCode', event.target.value.toUpperCase())}
-                placeholder="Il tuo codice fiscale"
-                required={!hasActivationCode}
-              />
-            </label>
-            {!hasActivationCode && <>
+            <div className="form-grid">
+              <label>
+                {usesLegacyNumber ? 'Codice fiscale' : 'Codice fiscale (se presente in archivio)'}
+                <input
+                  value={form.fiscalCode}
+                  autoCapitalize="characters"
+                  onChange={(event) => updateField('fiscalCode', event.target.value.toUpperCase())}
+                  placeholder="Il tuo codice fiscale"
+                  required={usesLegacyNumber}
+                />
+              </label>
+              <label>
+                Cellulare (opzionale)
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  value={form.mobile}
+                  onChange={(event) => updateField('mobile', event.target.value)}
+                  placeholder="Es. 370..."
+                  maxLength={32}
+                />
+              </label>
+            </div>
+            {usesLegacyNumber && (
               <div className="form-grid">
                 <label>
                   Interno (opzionale)
@@ -176,25 +199,15 @@ export function RegisterPage() {
                   />
                 </label>
                 <label>
-                  Cellulare (opzionale)
+                  Matricola contatore (opzionale)
                   <input
-                    inputMode="tel"
-                    autoComplete="tel"
-                    value={form.mobile}
-                    onChange={(event) => updateField('mobile', event.target.value)}
-                    placeholder="Es. 370..."
+                    value={form.meterSerial}
+                    onChange={(event) => updateField('meterSerial', event.target.value)}
+                    placeholder="Se disponibile"
                   />
                 </label>
               </div>
-              <label>
-                Matricola contatore (opzionale)
-                <input
-                  value={form.meterSerial}
-                  onChange={(event) => updateField('meterSerial', event.target.value)}
-                  placeholder="Se disponibile"
-                />
-              </label>
-            </>}
+            )}
             <h3 className="registration-step"><span>2</span>Scegli la tua password</h3>
             <div className="registration-password-field">
               <label htmlFor="registration-password">Password</label>

@@ -301,6 +301,13 @@ async function registerWithActivationCode(payload) {
       const accountGroupId = await insertPortalAccount(connection, {
         idCondominio: condominium.codice, users, accessIdentifier, password,
       });
+      if (payload.mobile) {
+        const mobile = (payload.mobile.startsWith('+') ? '+' : '') + normalizePhone(payload.mobile);
+        await connection.execute(`
+          UPDATE utenze_v2 SET Mobile = ?, updated_at = NOW()
+          WHERE id IN (${placeholders}) AND TRIM(COALESCE(Mobile, '')) = ''
+        `, [mobile, ...meterIds]);
+      }
       await connection.execute(
         "UPDATE portal_activation_codes SET status = 'USED', account_group_id = ? WHERE id = ?",
         [accountGroupId, activation.id],
