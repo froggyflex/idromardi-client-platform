@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, Building2, Droplets, KeyRound, ShieldCheck, UserRoundPlus } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';
 import { completePasswordReset, login, verifyPasswordResetIdentity } from '../services/api';
 import type { LoginResponse } from '../services/api';
@@ -29,7 +29,10 @@ const initialResetForm: ResetForm = {
 };
 
 export function LoginPage({ onLogin }: LoginPageProps) {
-  const [numeroUtenza, setNumeroUtenza] = useState('');
+  const { state } = useLocation();
+  const [numeroUtenza, setNumeroUtenza] = useState(() =>
+    typeof state?.numeroUtenza === 'string' ? state.numeroUtenza : '',
+  );
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isResetMode, setIsResetMode] = useState(false);

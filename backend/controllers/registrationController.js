@@ -1,13 +1,22 @@
-const { createPortalAccount, findMatchingUser } = require('../services/registrationService');
+const { createPortalAccount, findMatchingUser, registerWithActivationCode } = require('../services/registrationService');
 const { normalizeRegistrationPayload, validateRegistrationPayload } = require('../utils/registrationValidation');
 
 async function requestRegistration(req, res, next) {
   try {
-    const payload = normalizeRegistrationPayload(req.body);
+    res.set('Cache-Control', 'no-store');
+    const payload = normalizeRegistrationPayload(req.body ?? {});
     const validationError = validateRegistrationPayload(payload);
 
     if (validationError) {
       return res.status(400).json({ message: validationError });
+    }
+
+    if (payload.activationCode) {
+      const { accessIdentifier } = await registerWithActivationCode(payload);
+      return res.status(200).json({
+        message: 'Account creato. Accedi con il numero utenza indicato qui sotto e la password che hai scelto.',
+        accessIdentifier,
+      });
     }
 
     const matchedUser = await findMatchingUser(payload);

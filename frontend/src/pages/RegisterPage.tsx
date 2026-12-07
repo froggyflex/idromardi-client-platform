@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, Droplets, Eye, EyeOff, LoaderCircle, ShieldCheck, UserRoundPlus } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';
 import { requestRegistration } from '../services/api';
 
@@ -30,10 +30,18 @@ const initialForm: RegisterForm = {
 };
 
 export function RegisterPage() {
-  const [form, setForm] = useState(initialForm);
+  const { hash } = useLocation();
+  const [form, setForm] = useState(() => {
+    const code = new URLSearchParams(hash.slice(1)).get('codice')?.toUpperCase() ?? '';
+    return /^IDM(?:-[0-9A-HJKMNP-TV-Z]{4}){4}$/.test(code)
+      ? { ...initialForm, numeroUtenza: code }
+      : initialForm;
+  });
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const hasActivationCode = /^IDM/i.test(form.numeroUtenza);
 
   function updateField(field: keyof RegisterForm, value: string) {
     setForm((currentForm) => ({ ...currentForm, [field]: value }));
@@ -56,7 +64,8 @@ export function RegisterPage() {
 
     try {
       const result = await requestRegistration({
-        numeroUtenza: form.numeroUtenza,
+        numeroUtenza: hasActivationCode ? '' : form.numeroUtenza,
+        activationCode: hasActivationCode ? form.numeroUtenza : undefined,
         nome: form.nome,
         cognome: form.cognome,
         fiscalCode: form.fiscalCode,
@@ -65,6 +74,7 @@ export function RegisterPage() {
         mobile: form.mobile,
         password: form.password,
       });
+      setAccountNumber(hasActivationCode ? result.accessIdentifier : '');
       setStatus('success');
       setMessage(result.message);
     } catch (caughtError) {
@@ -103,24 +113,23 @@ export function RegisterPage() {
             <p className="eyebrow">Nuovo accesso</p>
             <h2>Crea il tuo account</h2>
             <p>
-              Trovi il numero utenza sulla bolletta. Inserisci i dati
-              dell'intestatario per verificare la tua fornitura.
+              Usa il codice utenza Idromardi o il numero utenza riportato sulla bolletta.
+              Inserisci i dati dell’intestatario per verificare la fornitura.
             </p>
           </div>
           <form onSubmit={handleSubmit}>
             <h3 className="registration-step"><span>1</span>I dati della tua utenza</h3>
             <label>
-              Numero utenza
+              Codice utenza Idromardi o numero utenza
               <input
                 inputMode="text"
                 autoComplete="username"
                 value={form.numeroUtenza}
                 onChange={(event) =>
-                  updateField('numeroUtenza', event.target.value.replace(/\s+/g, ''))
+                  updateField('numeroUtenza', event.target.value.replace(/\s+/g, '').toUpperCase())
                 }
-                placeholder="40010001/2"
-                pattern="^400[0-9]+000[0-9]+(/[0-9]+)*$"
-                title="Formato richiesto: 400[condominio]000[utenza], es. 40010001 oppure 40010001/2"
+                placeholder="IDM-… oppure 40010001/2"
+                maxLength={80}
                 required
               />
             </label>
@@ -147,43 +156,45 @@ export function RegisterPage() {
               </label>
             </div>
             <label>
-              Codice fiscale
+              {hasActivationCode ? 'Codice fiscale (se presente in archivio)' : 'Codice fiscale'}
               <input
                 value={form.fiscalCode}
                 autoCapitalize="characters"
                 onChange={(event) => updateField('fiscalCode', event.target.value.toUpperCase())}
                 placeholder="Il tuo codice fiscale"
-                required
+                required={!hasActivationCode}
               />
             </label>
-            <div className="form-grid">
+            {!hasActivationCode && <>
+              <div className="form-grid">
+                <label>
+                  Interno (opzionale)
+                  <input
+                    value={form.interno}
+                    onChange={(event) => updateField('interno', event.target.value)}
+                    placeholder="Es. 4B"
+                  />
+                </label>
+                <label>
+                  Cellulare (opzionale)
+                  <input
+                    inputMode="tel"
+                    autoComplete="tel"
+                    value={form.mobile}
+                    onChange={(event) => updateField('mobile', event.target.value)}
+                    placeholder="Es. 370..."
+                  />
+                </label>
+              </div>
               <label>
-                Interno (opzionale)
+                Matricola contatore (opzionale)
                 <input
-                  value={form.interno}
-                  onChange={(event) => updateField('interno', event.target.value)}
-                  placeholder="Es. 4B"
+                  value={form.meterSerial}
+                  onChange={(event) => updateField('meterSerial', event.target.value)}
+                  placeholder="Se disponibile"
                 />
               </label>
-              <label>
-                Cellulare (opzionale)
-                <input
-                  inputMode="tel"
-                  autoComplete="tel"
-                  value={form.mobile}
-                  onChange={(event) => updateField('mobile', event.target.value)}
-                  placeholder="Es. 370..."
-                />
-              </label>
-            </div>
-            <label>
-              Matricola contatore (opzionale)
-              <input
-                value={form.meterSerial}
-                onChange={(event) => updateField('meterSerial', event.target.value)}
-                placeholder="Se disponibile"
-              />
-            </label>
+            </>}
             <h3 className="registration-step"><span>2</span>Scegli la tua password</h3>
             <div className="registration-password-field">
               <label htmlFor="registration-password">Password</label>
@@ -223,12 +234,15 @@ export function RegisterPage() {
                 ? 'Verifica in corso...'
                 : status === 'success'
                   ? 'Account creato'
-                  : 'Crea il tuo account'}
+                  : 'Registrati'}
             </button>
             {status === 'success' && (
-              <Link className="register-button" to="/">
-                Vai al login
-              </Link>
+              <>
+                {accountNumber && <p>Numero utenza per accedere <strong>{accountNumber}</strong></p>}
+                <Link className="register-button" to="/" state={accountNumber ? { numeroUtenza: accountNumber } : undefined}>
+                  Vai al login
+                </Link>
+              </>
             )}
           </form>
         </div>
