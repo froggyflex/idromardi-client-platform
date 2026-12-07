@@ -3,10 +3,8 @@ import { Droplets, FileText, Gauge } from 'lucide-react';
 import { InvoiceTable } from '../components/InvoiceTable';
 import { MetricCard } from '../components/MetricCard';
 import { ProfilePanel } from '../components/ProfilePanel';
-import { getCurrentPortalUser } from '../services/api';
-import type { PortalData } from '../types/portal';
-
-import { exportInvoices } from "../services/api";
+import { downloadCustomerBill, getCurrentPortalUser, listCustomerBills } from '../services/api';
+import type { CustomerBill, PortalData } from '../types/portal';
 
 function formatCurrency(value: number) {
   return new Intl.NumberFormat('it-IT', {
@@ -20,15 +18,37 @@ export function DashboardPage() {
  
   
   const [error, setError] = useState('');
+  const [billList, setBillList] = useState<{ items: CustomerBill[]; incomplete: boolean } | null>(null);
+  const [billAttempt, setBillAttempt] = useState(0);
   const token = window.localStorage.getItem('portalToken') || '';
 
   useEffect(() => {
-    void getCurrentPortalUser(token)
-      .then(setData)
+    const request = new AbortController();
+    void getCurrentPortalUser(token, { signal: request.signal, skipLegacyBills: true })
+      .then(result => { if (!request.signal.aborted) setData(result); })
       .catch((caughtError) => {
-        setError(caughtError instanceof Error ? caughtError.message : 'Dati portale non disponibili.');
+        if (!request.signal.aborted) {
+          setError(caughtError instanceof Error ? caughtError.message : 'Dati portale non disponibili.');
+        }
       });
+    return () => request.abort();
   }, [token]);
+
+  useEffect(() => {
+    if (!data) return;
+    const request = new AbortController();
+    const pending = Array.isArray(data.billSupplies)
+      ? Promise.allSettled(data.billSupplies.map(supply => listCustomerBills(token, supply, request.signal)))
+      : Promise.reject(new Error('Utenze non disponibili.'));
+    void pending
+      .then(results => {
+        if (request.signal.aborted) return;
+        const items = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+        setBillList({ items, incomplete: results.some(result => result.status === 'rejected') });
+      })
+      .catch(() => { if (!request.signal.aborted) setBillList({ items: [], incomplete: true }); });
+    return () => request.abort();
+  }, [data, token, billAttempt]);
 
   const currentInvoice = data?.latestInvoice;
 
@@ -96,13 +116,6 @@ const averageUsage = useMemo(() => {
  const latestInvoicedPeriod = data.latestInvoice || summarizedInvoices[0] || null;
 
   
-  const handleExportAll = async () => {
-  try {
-    await exportInvoices(token);
-  } catch (e) {
-    console.error(e);
-  }
-};
   return (
     <main className="dashboard">
       <header className="dashboard-header" id="overview">
@@ -131,13 +144,22 @@ const averageUsage = useMemo(() => {
           icon={<Gauge size={22} />}
           label="Consumo medio"
           value={`${Number(averageUsage).toLocaleString('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mc`}
-          detail="Sulle bollette disponibili"
+          detail="Sui periodi fatturati"
         />
       </section>
 
       <div className="content-grid">
         <div className="main-column">
-          <InvoiceTable invoices={data?.billDocumentRows} onExportAll={handleExportAll} />
+          <InvoiceTable
+            invoices={billList?.items}
+            loading={!billList}
+            incomplete={billList?.incomplete ?? false}
+            onRetry={() => {
+              setBillList(null);
+              setBillAttempt(attempt => attempt + 1);
+            }}
+            onDownload={(bill, signal) => downloadCustomerBill(token, bill, signal)}
+          />
         </div>
         <ProfilePanel
           customer={data?.customer}

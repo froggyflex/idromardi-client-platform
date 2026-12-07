@@ -1,4 +1,4 @@
-import type { PortalData, PortalProfileUpdate } from '../types/portal';
+import type { BillSupply, CustomerBill, PortalData, PortalProfileUpdate } from '../types/portal';
 
 //const API_BASE_URL = '/api'; //import.meta.env.VITE_API_BASE_URL || 
 const API_BASE_URL =
@@ -175,21 +175,63 @@ export async function changeTemporaryPassword(
 
  
 
-export async function getCurrentPortalUser(token: string) {
-  const response = await fetch(`${API_BASE_URL}/portal/me`, {
+export async function getCurrentPortalUser(token: string, options?: { skipLegacyBills?: boolean; signal?: AbortSignal }): Promise<PortalData> {
+  const response = await fetch(`${API_BASE_URL}/portal/me${options?.skipLegacyBills ? '?documents=none' : ''}`, {
     headers: {
       Authorization: `Bearer ${token}`,
     },
+    signal: options?.signal,
   });
 
   const data = await response.json();
-  console.log("Dati ricevuti dal backend:", data);
 
   if (!response.ok) {
     throw new Error(data.message || "Sessione non valida.");
   }
 
   return data;
+}
+
+export async function listCustomerBills(token: string, supply: BillSupply, signal: AbortSignal): Promise<CustomerBill[]> {
+  const query = new URLSearchParams({ supplyId: supply.id });
+  const response = await fetch(`${API_BASE_URL}/portal/self-readings/bills?${query}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !Array.isArray(data?.bills)) {
+    throw new Error('Impossibile caricare le bollette.');
+  }
+  return (data.bills as Omit<CustomerBill, 'supply'>[]).map(bill => ({ ...bill, supply }));
+}
+
+export async function downloadCustomerBill(token: string, bill: CustomerBill, signal: AbortSignal) {
+  const query = new URLSearchParams({ supplyId: bill.supply.id, source: bill.source, documentId: bill.id });
+  const response = await fetch(`${API_BASE_URL}/portal/self-readings/bill-pdf?${query}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/pdf' },
+    redirect: 'error',
+    signal,
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.code === 'PDF_FILE_MISSING' ? 'Il PDF di questa bolletta non è disponibile.' : 'Impossibile scaricare il PDF. Riprova.');
+  }
+  if (!response.headers.get('content-type')?.startsWith('application/pdf')) {
+    throw new Error('Il file ricevuto non è un PDF leggibile.');
+  }
+  const blob = await response.blob();
+  if (blob.size > 10 * 1024 * 1024 || await blob.slice(0, 5).text() !== '%PDF-') {
+    throw new Error('Il file ricevuto non è un PDF leggibile.');
+  }
+  signal.throwIfAborted();
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = bill.filename || 'bolletta-idromardi.pdf';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 30_000);
 }
 
 export async function updatePortalProfile(

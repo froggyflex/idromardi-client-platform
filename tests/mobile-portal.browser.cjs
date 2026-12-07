@@ -11,7 +11,8 @@ const fixture = {
   customer: { name: 'Panos Plaggetis', firstName: 'Panos', lastName: 'Plaggetis', email: 'demo@example.test', phone: '', mobile: '', fiscalCode: '', accountNo: 'IDR-99-4/5', meterNo: '4A, 4B', address: 'Via delle Acque 12, Napoli', tariff: 'Utenza domestica con ripartizione consumi', status: 'Attivo' },
   latestInvoice: { id: 'demo', period: 'maggio 2026', issued: '01/06/2026', amount: 926.3, consumption: 194, status: 'Disponibile' },
   invoices: [{ id: 'demo', period: 'maggio 2026', issued: '01/06/2026', amount: 926.3, consumption: 194, status: 'Disponibile' }],
-  billDocumentRows: ['4A', '4B'].map((interno, i) => ({ id: `doc-${i}`, period: 'maggio 2026', interno, filename: `Bolletta_maggio_2026_interno_${interno}.pdf`, createdAt: '01/06/2026', fileUrl: '/sample.pdf', status: 'available' })),
+  billDocumentRows: [],
+  billSupplies: [{ id: 'supply-a', interno: '4A' }, { id: 'supply-b', interno: '4B' }],
   readings: [], serviceNotes: [],
 };
 async function main() {
@@ -27,7 +28,7 @@ async function main() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
   const errors = [], unexpected = [], chatCalls = [], registrations = [];
-  let manyBills = false, noBills = false, failChat = false;
+  let manyBills = false, noBills = false, failChat = false, failBillList = false;
   async function newPage(auth = true) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
     if (auth) await context.addInitScript(() => { localStorage.setItem('portalToken', 'mobile-ui-test'); localStorage.setItem('portalMustChangePassword', 'false'); });
@@ -36,7 +37,26 @@ async function main() {
       const request = route.request(), url = new URL(request.url());
       if (['fetch', 'xhr'].includes(request.resourceType())) {
         let json, status = 200;
-        if (url.pathname.endsWith('/portal/me')) json = noBills ? { ...fixture, latestInvoice: null, invoices: [], billDocumentRows: [] } : manyBills ? { ...fixture, billDocumentRows: ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto'].map((month, i) => ({ ...fixture.billDocumentRows[0], id: `period-${i}`, period: `${month} 2026`, interno: i === 0 ? 'UNICO-TEST' : '4A' })) } : fixture;
+        if (url.pathname.endsWith('/portal/me')) json = fixture;
+        else if (url.pathname.endsWith('/self-readings/bills')) {
+          assert.equal(request.headers().authorization, 'Bearer mobile-ui-test');
+          const supply = fixture.billSupplies.find(item => item.id === url.searchParams.get('supplyId'));
+          assert(supply, 'Only linked supplies can be requested');
+          const bill = { id: supply.id === 'supply-a' ? 'doc-a' : 'doc-b', source: supply.id === 'supply-a' ? 'generated' : 'legacy',
+            period: 'maggio 2026', periodKey: '2026-05', date: '2026-06-01', filename: `Bolletta_maggio_2026_interno_${supply.interno}.pdf` };
+          if (failBillList && supply.id === 'supply-b') { status = 503; json = { message: 'Servizio temporaneamente non disponibile.' }; }
+          else if (noBills) json = { bills: [] };
+          else if (manyBills) json = { bills: supply.id === 'supply-b' ? [] : ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto'].map((month, i) => ({
+            ...bill, id: `period-${i}`, period: `${month} 2026`, periodKey: `2026-0${i + 1}`, filename: i === 0 ? 'UNICO-TEST.pdf' : bill.filename,
+          })) };
+          else json = { bills: [bill] };
+        } else if (url.pathname.endsWith('/self-readings/bill-pdf')) {
+          assert.equal(request.headers().authorization, 'Bearer mobile-ui-test');
+          assert.equal(url.searchParams.get('supplyId'), 'supply-a');
+          assert.equal(url.searchParams.get('source'), 'generated');
+          assert.equal(url.searchParams.get('documentId'), 'doc-a');
+          return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF' });
+        }
         else if (url.pathname.endsWith('/support/summary')) json = { unreadRequests: 2 };
         else if (url.pathname.endsWith('/support/identity')) json = { links: [] };
         else if (url.pathname.endsWith('/support/requests')) json = { items: [], total: 0 };
@@ -46,7 +66,7 @@ async function main() {
           await new Promise(resolve => setTimeout(resolve, 100));
           if (failChat) { failChat = false; status = 503; json = { message: 'Servizio temporaneamente non disponibile.' }; }
           else json = { answer: 'La tua ultima bolletta è di 926,30 €. Il PDF si trova nella sezione Bollette.' };
-        } else if (url.pathname.endsWith('/registration/request')) { registrations.push(request.postDataJSON()); json = { message: 'Account creato correttamente.', accessIdentifier: '40010001' }; }
+        } else if (url.pathname.endsWith('/registration/request')) { registrations.push(request.postDataJSON()); json = { message: 'Account creato correttamente.', accessIdentifier: 'IDM-002684' }; }
         else { unexpected.push(url.pathname); json = {}; }
         return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(json) });
       }
@@ -89,7 +109,20 @@ async function main() {
     }
     await page.setViewportSize({ width: 390, height: 844 }); await page.goto(origin + '/portal'); await page.locator('.invoice-panel').waitFor();
     assert.equal(await page.locator('.invoice-pagination').count(), 0, 'No redundant one-page controls');
-    assert.equal(await page.getByRole('link', { name: /Scarica PDF/ }).first().getAttribute('href'), '/sample.pdf');
+    await page.getByText('2 bollette', { exact: true }).waitFor();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: /Scarica PDF.*interno 4A/ }).click(),
+    ]);
+    assert.equal(download.suggestedFilename(), 'Bolletta_maggio_2026_interno_4A.pdf');
+    assert.equal(await download.failure(), null);
+    failBillList = true;
+    await page.goto(origin + '/portal');
+    await page.getByRole('alert').filter({ hasText: 'Alcune bollette non sono state caricate.' }).waitFor();
+    await page.getByText('1 bolletta', { exact: true }).waitFor();
+    failBillList = false;
+    await page.getByRole('button', { name: 'Riprova', exact: true }).click();
+    await page.getByText('2 bollette', { exact: true }).waitFor();
     await page.locator('.sidebar nav a').filter({ hasText: 'Bollette' }).click();
     assert.equal(new URL(page.url()).hash, '#invoices');
     assert((await page.locator('#invoices').boundingBox()).y >= 65, 'Invoice anchor must clear fixed header');
@@ -123,10 +156,10 @@ async function main() {
     const publicPage = await newPage(false); await publicPage.goto(origin); await publicPage.getByRole('heading', { name: 'Accedi al portale' }).waitFor();
     await noOverflow(publicPage, 'Login'); await screenshot(publicPage, 'login-390', true);
     await publicPage.getByRole('link', { name: /Registrati/ }).click(); await publicPage.getByRole('heading', { name: 'Crea il tuo account' }).waitFor(); await noOverflow(publicPage, 'Registration'); await screenshot(publicPage, 'registration-390', true);
-    await publicPage.getByLabel('Numero utenza', { exact: true }).fill('40010001'); await publicPage.getByLabel('Nome', { exact: true }).fill('Mario'); await publicPage.getByLabel('Cognome', { exact: true }).fill('Rossi'); await publicPage.getByLabel('Codice fiscale', { exact: true }).fill('RSSMRA80A01H501U');
+    await publicPage.getByLabel('Codice portale (IDM)', { exact: true }).fill('IDM-002684'); await publicPage.getByLabel('Nome', { exact: true }).fill('Mario'); await publicPage.getByLabel('Cognome', { exact: true }).fill('Rossi'); await publicPage.getByLabel(/Codice fiscale/).fill('RSSMRA80A01H501U');
     await publicPage.getByLabel('Password', { exact: true }).fill('Prova123!'); await publicPage.getByRole('button', { name: 'Mostra password' }).click(); assert.equal(await publicPage.getByLabel('Password', { exact: true }).getAttribute('type'), 'text');
-    await publicPage.getByLabel('Conferma password', { exact: true }).fill('Diversa123!'); await publicPage.getByRole('button', { name: 'Crea il tuo account', exact: true }).click(); await publicPage.getByRole('alert').filter({ hasText: 'Le password non coincidono.' }).waitFor(); assert.equal(registrations.length, 0);
-    await publicPage.getByLabel('Conferma password', { exact: true }).fill('Prova123!'); await publicPage.getByRole('button', { name: 'Crea il tuo account', exact: true }).click(); await publicPage.getByRole('button', { name: 'Account creato' }).waitFor(); assert.equal(registrations.length, 1); assert(await publicPage.getByRole('button', { name: 'Account creato' }).isDisabled());
+    await publicPage.getByLabel('Conferma password', { exact: true }).fill('Diversa123!'); await publicPage.getByRole('button', { name: 'Registrati', exact: true }).click(); await publicPage.getByRole('alert').filter({ hasText: 'Le password non coincidono.' }).waitFor(); assert.equal(registrations.length, 0);
+    await publicPage.getByLabel('Conferma password', { exact: true }).fill('Prova123!'); await publicPage.getByRole('button', { name: 'Registrati', exact: true }).click(); await publicPage.getByRole('button', { name: 'Account creato' }).waitFor(); assert.equal(registrations.length, 1); assert(await publicPage.getByRole('button', { name: 'Account creato' }).isDisabled());
     assert.deepEqual(errors, [], 'Browser exceptions'); assert.deepEqual(unexpected, [], 'Unexpected API requests');
     console.log('PASS: 6 responsive viewports; chat open/reply/retry/focus/navigation/keyboard; invoice anchors/downloads/pagination/search; profile/requests; registration validation/success. All APIs simulated.');
     console.log(`Screenshots: ${out}`);

@@ -37,7 +37,9 @@ async function getCurrentPortalUser(req, res, next) {
       return res.status(401).json({ message: "Sessione non valida." });
     }
 
-    const data = await getPortalDataByAccountGroupId(accountGroupId);
+    const data = await getPortalDataByAccountGroupId(accountGroupId, {
+      includeDocuments: req.query.documents !== "none",
+    });
 
     if (!data) {
       return res.status(404).json({ message: "Profilo non trovato." });

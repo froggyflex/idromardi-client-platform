@@ -467,6 +467,10 @@ function buildPortalData(rows, invoiceRows = [], billDocumentRows = []) {
 
     latestInvoice,
     invoices,
+    billSupplies: [...new Map(rows.map(row => [String(row.utenza_id), {
+      id: String(row.utenza_id),
+      interno: row.Interno || row.interno || null,
+    }])).values()],
     billDocumentRows: billDocumentRows.map(mapBillDocumentRow),
 
     readings: invoices
@@ -703,14 +707,14 @@ async function getPortalBillDocuments(accountGroupId, supplyId) {
   }));
 }
 
-async function getPortalDataByAccountGroupId(accountGroupId) {
+async function getPortalDataByAccountGroupId(accountGroupId, { includeDocuments = true } = {}) {
   const rows = await getRowsByAccountGroupId(accountGroupId);
 
   if (!rows.length) return null;
 
   const utenzaIds = rows.map((row) => row.utenza_id).filter(Boolean);
   const invoiceRows = await getInvoiceRowsByUtenzeIds(utenzaIds);
-  const resolvedBillDocumentRows = await resolveBillDocuments(utenzaIds);
+  const resolvedBillDocumentRows = includeDocuments ? await resolveBillDocuments(utenzaIds) : [];
 
   return buildPortalData(rows, invoiceRows, resolvedBillDocumentRows);
 }
