@@ -18,7 +18,7 @@ export type OfficialReading = {
   id: string; value: number; readOn: string | null; state: string; period: Period; consumption: number | null;
 };
 export type ReadingSummary = { recent: OfficialReading[]; count: number; average: number | null };
-export type BillDocument = { id: string; source: "generated" | "legacy"; period: string; periodKey: string | null; date: string | null; filename: string };
+export type BillDocument = { id: string; source: "booklet" | "generated" | "legacy"; period: string; periodKey: string | null; date: string | null; filename: string };
 export type Submit = { supplyId: string; value: number; context: string; submissionId: string; photo?: SavedPhoto; period?: string };
 
 export class ApiError extends Error {

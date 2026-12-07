@@ -13,6 +13,7 @@ import { ApiError, changePassword, listHistory, listSupplies, logIn, sendReading
 import { dateTime, formatDate, number, parseReading, periodName } from "./reading";
 import { HistoryReceipt, HistorySummary, statusLabel } from "./HistorySummary";
 import BillDocuments from "./BillDocuments";
+import { clearBillCache } from "./bill-cache";
 import MeterPhotoViewer from "./MeterPhotoViewer";
 import ReadingPhotoModal from "./ReadingPhotoModal";
 import { ReadingPhotoUnavailable, loadReadingPhoto, persistReadingPhoto, readingPhotoPreview, removeReadingPhoto,
@@ -138,6 +139,7 @@ function Workspace() {
       active.current = storedSession;
       setSession(storedSession);
       if (storedSession) setIdentifier(storedSession.accessIdentifier);
+      else clearBillCache();
     }).catch(() => {
       if (activeRead) setError("Impossibile ripristinare la sessione. Accedi di nuovo.");
     }).finally(() => { if (activeRead) setRestoring(false); });
@@ -146,6 +148,7 @@ function Workspace() {
 
   const sessionExpired = useCallback((message: string) => {
     active.current = null;
+    clearBillCache();
     pendingAccount.current = "";
     setSession(null); setAccountId(""); setSupplies(null); setSelectedId(""); setScreen("home"); setRecords(null); setSuccess(null);
     setSummary(undefined); setSelectingSupply(false); setPasswordVisible(false);
@@ -411,6 +414,8 @@ function Workspace() {
           <Text style={styles.secondary} accessibilityLiveRegion="polite">Caricamento delle utenze…</Text>
         </View>}
         {supplies?.length === 0 && <Notice>Nessuna utenza attiva associata a questo account.</Notice>}
+        {screen === "history" && !supply && !refreshing && supplies === null &&
+          <BillDocuments session={session} onError={showError} />}
         {screen === "history" && success && success.supplyId === supply?.id && <View style={styles.success} accessibilityLiveRegion="polite">
           <SymbolView name={{ ios: "checkmark.circle.fill", android: "check_circle" }} tintColor="#166534" size={27} />
           <View style={styles.meterText}>
@@ -494,7 +499,9 @@ function Workspace() {
                   <Text style={styles.label}>{item.label}</Text>
                 </Pressable>)}
             </View>
-            {detailTab === "bills" ? <BillDocuments key={supply.id} session={session} supplyId={supply.id} onError={showError} /> : <>
+            {detailTab === "bills" ? <BillDocuments key={supply.id} session={session} supplyId={supply.id}
+              supplyLabel={[supply.address || supply.condominio, supply.interno && `Interno ${supply.interno}`].filter(Boolean).join(" · ")}
+              onError={showError} /> : <>
             {historyBusy && <ActivityIndicator accessibilityLabel="Caricamento letture" />}
             {summary && <HistorySummary summary={summary} />}
             {records !== null && <Text accessibilityRole="header" style={styles.cardTitle}>Autoletture inviate</Text>}

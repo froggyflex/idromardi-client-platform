@@ -12,12 +12,18 @@ export function billTitle(bill: BillDocument) {
   return period ? `Bolletta · ${monthFormat.format(new Date(Date.UTC(Number(period[1]), Number(period[2]) - 1)))}` : "Bolletta";
 }
 
+export function billPdfFilename(bill: BillDocument) {
+  const name = billTitle(bill).replace(" · ", " ").normalize("NFC")
+    .replace(/[^\p{L}\p{N} .-]+/gu, "-").slice(0, 100).replace(/[ .-]+$/, "");
+  return `${name}.pdf`;
+}
+
 export function billYear(bill: BillDocument) {
   const year = [bill.periodKey, bill.period, bill.date].join(" ").match(/(?:^|\D)((?:19|20)\d{2})(?=\D|$)/);
   return year?.[1] ?? "";
 }
 
-export function filterBills(bills: BillDocument[], search: string, year: string) {
+export function filterBills<Bill extends BillDocument>(bills: Bill[], search: string, year: string) {
   const terms = normalize(search.trim()).split(/\s+/).filter(Boolean);
   return bills.filter(bill => {
     if (year && year !== billYear(bill)) return false;

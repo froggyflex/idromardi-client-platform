@@ -58,7 +58,7 @@ export type BillSupply = { id: string; interno: string | null };
 
 export type CustomerBill = {
   id: string;
-  source: 'generated' | 'legacy';
+  source: 'booklet' | 'generated' | 'legacy';
   period: string;
   periodKey: string | null;
   date: string | null;
