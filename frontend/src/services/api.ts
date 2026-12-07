@@ -214,6 +214,7 @@ export async function downloadCustomerBill(token: string, bill: CustomerBill, si
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
+    if (data?.code === 'BILL_PDF_BUSY') throw new Error('Preparazione dei PDF occupata. Riprova tra poco.');
     throw new Error(data?.code === 'PDF_FILE_MISSING' ? 'Il PDF di questa bolletta non è disponibile.' : 'Impossibile scaricare il PDF. Riprova.');
   }
   if (!response.headers.get('content-type')?.startsWith('application/pdf')) {

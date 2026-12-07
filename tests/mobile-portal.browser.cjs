@@ -42,7 +42,7 @@ async function main() {
           assert.equal(request.headers().authorization, 'Bearer mobile-ui-test');
           const supply = fixture.billSupplies.find(item => item.id === url.searchParams.get('supplyId'));
           assert(supply, 'Only linked supplies can be requested');
-          const bill = { id: supply.id === 'supply-a' ? 'doc-a' : 'doc-b', source: supply.id === 'supply-a' ? 'generated' : 'legacy',
+          const bill = { id: supply.id === 'supply-a' ? 'doc-a' : 'doc-b', source: supply.id === 'supply-a' ? 'booklet' : 'legacy',
             period: 'maggio 2026', periodKey: '2026-05', date: '2026-06-01', filename: `Bolletta_maggio_2026_interno_${supply.interno}.pdf` };
           if (failBillList && supply.id === 'supply-b') { status = 503; json = { message: 'Servizio temporaneamente non disponibile.' }; }
           else if (noBills) json = { bills: [] };
@@ -53,7 +53,7 @@ async function main() {
         } else if (url.pathname.endsWith('/self-readings/bill-pdf')) {
           assert.equal(request.headers().authorization, 'Bearer mobile-ui-test');
           assert.equal(url.searchParams.get('supplyId'), 'supply-a');
-          assert.equal(url.searchParams.get('source'), 'generated');
+          assert.equal(url.searchParams.get('source'), 'booklet');
           assert.equal(url.searchParams.get('documentId'), 'doc-a');
           return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF' });
         }

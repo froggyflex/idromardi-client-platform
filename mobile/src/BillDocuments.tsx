@@ -5,7 +5,8 @@ import { Directory, File, Paths } from "expo-file-system";
 import { randomUUID } from "expo-crypto";
 import { SymbolView } from "expo-symbols";
 import Pdf from "react-native-pdf";
-import { downloadBill, listBills, type BillDocument, type Session } from "./api";
+import { downloadBill, listBills, type Session } from "./api";
+import { billKey, openBillCache, type SupplyBill } from "./bill-cache";
 import { saveBillPdf } from "./bill-download";
 import { billPdfFilename, billTitle, billYear, filterBills } from "./bills";
 import { formatDate } from "./reading";
@@ -82,12 +83,14 @@ function BillPreview({ uri, title, saving, feedback, onSave, onClose }: {
   </Modal>;
 }
 
-export default function BillDocuments({ session, supplyId, onError }: {
+export default function BillDocuments({ session, supplyId, supplyLabel, onError }: {
   session: Session;
-  supplyId: string;
+  supplyId?: string;
+  supplyLabel?: string;
   onError: (failure: unknown, session: Session, report: (message: string) => void) => Promise<void>;
 }) {
-  const [bills, setBills] = useState<BillDocument[] | null>(null);
+  const [bills, setBills] = useState<SupplyBill[] | null>(null);
+  const [showingLocal, setShowingLocal] = useState(!supplyId);
   const [search, setSearch] = useState("");
   const [year, setYear] = useState("");
   const [limit, setLimit] = useState(pageSize);
@@ -96,9 +99,10 @@ export default function BillDocuments({ session, supplyId, onError }: {
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState<PdfFeedback | null>(null);
   const [busy, setBusy] = useState<{ key: string; action: PdfAction } | null>(null);
-  const [preview, setPreview] = useState<{ bill: BillDocument; key: string; file: File } | null>(null);
+  const [preview, setPreview] = useState<{ bill: SupplyBill; key: string; file: File } | null>(null);
   const request = useRef<AbortController | null>(null);
   const previewDirectory = useRef<Directory | null>(null);
+  const billCache = useRef<Awaited<ReturnType<typeof openBillCache>> | null>(null);
   const closePreview = useCallback(() => {
     request.current?.abort();
     request.current = null;
@@ -108,13 +112,27 @@ export default function BillDocuments({ session, supplyId, onError }: {
   }, []);
   useEffect(() => {
     let active = true;
-    listBills(session.token, supplyId, () => active).then(result => {
-      if (active) setBills(result.bills);
-    }).catch(failure => {
+    async function load() {
+      const cache = await openBillCache(session.token).catch(() => null);
+      if (!active) return;
+      billCache.current = cache;
+      const local = cache?.list(supplyId) ?? [];
+      if (!supplyId || local.length) {
+        setBills(local);
+        setShowingLocal(true);
+      }
+      if (!supplyId) return;
+      const result = await listBills(session.token, supplyId, () => active);
+      if (!active) return;
+      cache?.retain(supplyId, result.bills);
+      setBills(result.bills.map(bill => ({ ...bill, supplyId, supplyLabel })));
+      setShowingLocal(false);
+    }
+    load().catch(failure => {
       if (active) return onError(failure, session, setError);
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [session, supplyId, requestNumber, onError]);
+  }, [session, supplyId, supplyLabel, requestNumber, onError]);
 
   useEffect(() => () => {
     request.current?.abort();
@@ -136,18 +154,24 @@ export default function BillDocuments({ session, supplyId, onError }: {
     setRequestNumber(value => value + 1);
   }
 
-  async function handlePdf(bill: BillDocument, action: PdfAction, cachedFile?: File) {
+  async function handlePdf(bill: SupplyBill, action: PdfAction, previewFile?: File) {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
     const isCurrent = () => request.current === controller;
-    const key = `${bill.source}:${bill.id}`;
+    const key = billKey(bill);
     const timeoutError = new Error("Il PDF ha impiegato troppo tempo. Riprova.");
-    const timer = cachedFile ? undefined : setTimeout(() => controller.abort(), 32_000);
+    const savedFile = previewFile ?? billCache.current?.get(bill);
+    const timer = savedFile ? undefined : setTimeout(() => controller.abort(), 32_000);
     setFeedback(null);
     setBusy({ key, action });
     try {
-      const bytes = cachedFile ? await cachedFile.bytes() : await downloadBill(session.token, supplyId, bill, controller.signal);
+      if (action === "open" && savedFile) {
+        setPreview({ bill, key, file: savedFile });
+        return;
+      }
+      if (showingLocal && !savedFile) throw new Error("Copia locale non disponibile. Aggiorna le bollette quando sei online.");
+      const bytes = savedFile ? await savedFile.bytes() : await downloadBill(session.token, bill.supplyId, bill, controller.signal);
       clearTimeout(timer);
       if (!isCurrent()) return;
       if (controller.signal.aborted) throw timeoutError;
@@ -159,6 +183,11 @@ export default function BillDocuments({ session, supplyId, onError }: {
         return;
       }
 
+      const localFile = billCache.current?.save(bill, bytes);
+      if (localFile) {
+        setPreview({ bill, key, file: localFile });
+        return;
+      }
       removePreview(previewDirectory.current);
       const directory = new Directory(Paths.cache, "bill-previews", randomUUID());
       directory.create({ intermediates: true });
@@ -184,7 +213,7 @@ export default function BillDocuments({ session, supplyId, onError }: {
 
   return <View style={styles.section}>
     <View style={styles.header}>
-      <Text accessibilityRole="header" style={styles.title}>Bollette emesse</Text>
+      <Text accessibilityRole="header" style={styles.title}>{showingLocal ? "Bollette salvate sul dispositivo" : "Bollette emesse"}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Aggiorna bollette" disabled={loading} onPress={reload} style={styles.iconButton}>
         <SymbolView name={{ ios: "arrow.clockwise", android: "refresh", web: "refresh" }} size={22} tintColor="#162445" />
       </Pressable>
@@ -194,7 +223,9 @@ export default function BillDocuments({ session, supplyId, onError }: {
       <Text accessibilityRole="alert" style={styles.body}>{error}</Text>
       <Pressable accessibilityRole="button" onPress={reload} style={styles.more}><Text style={styles.action}>Riprova</Text></Pressable>
     </View>}
-    {bills?.length === 0 && !loading && <Text style={styles.body}>Nessuna bolletta emessa per questa utenza.</Text>}
+    {bills?.length === 0 && !loading && <Text style={styles.body}>
+      {showingLocal ? "Nessun PDF salvato sul dispositivo. Apri una bolletta quando sei online." : "Nessuna bolletta emessa per questa utenza."}
+    </Text>}
     {!!bills?.length && <>
       <View style={styles.search}>
         <SymbolView name={{ ios: "magnifyingglass", android: "search", web: "search" }} size={20} tintColor="#465571" />
@@ -215,12 +246,13 @@ export default function BillDocuments({ session, supplyId, onError }: {
       <Text accessibilityLiveRegion="polite" style={styles.body}>{matches.length === 1 ? "1 bolletta" : `${matches.length} bollette`}</Text>
       {matches.length === 0 && <Text style={styles.body}>Nessuna corrispondenza. Prova un altro periodo o termine.</Text>}
       {matches.slice(0, limit).map(bill => {
-        const key = `${bill.source}:${bill.id}`;
+        const key = billKey(bill);
         const title = billTitle(bill);
         const opening = busy?.key === key && busy.action === "open";
         return <View key={key} style={styles.card}>
           <View style={styles.billText}>
             <Text style={styles.billTitle}>{title}</Text>
+            {!supplyId && !!bill.supplyLabel && <Text style={styles.body}>{bill.supplyLabel}</Text>}
             {!!bill.date && <Text style={styles.body}>Disponibile dal {formatDate(bill.date)}</Text>}
             {feedback?.key === key && <BillFeedback feedback={feedback} />}
           </View>

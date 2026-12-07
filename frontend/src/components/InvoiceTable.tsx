@@ -132,7 +132,7 @@ export function InvoiceTable({ invoices = EMPTY_BILLS, loading, incomplete, onRe
                     <button className="invoice-download-modern" type="button" disabled={downloading !== null}
                       aria-busy={downloading === key} aria-label={`Scarica PDF, ${group.period}, interno ${interno}`}
                       onClick={() => void download(bill)}>
-                      <Download size={17} />{downloading === key ? 'Scaricamento…' : 'Scarica PDF'}
+                      <Download size={17} />{downloading === key ? (bill.source === 'booklet' ? 'Preparazione PDF…' : 'Scaricamento…') : 'Scarica PDF'}
                     </button>
                   </article>
                 );

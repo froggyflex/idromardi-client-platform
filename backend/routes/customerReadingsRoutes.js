@@ -30,9 +30,10 @@ function relay(operation, selectInput) {
       const signature = createHmac("sha256", secret).update(`customer-readings.v1:${operation}:${timestamp}:`).update(body).digest("hex");
       const withPhoto = operation === "submitPhoto";
       const withPdf = operation === "billPdf";
+      const timeout = withPhoto ? 20_000 : withPdf ? (input.source === "booklet" ? 24_000 : 14_000) : 8000;
       if (withPhoto || withPdf) res.setTimeout(30_000);
       const result = await fetch(endpoint, {
-        method: "POST", body, redirect: "error", signal: AbortSignal.timeout(withPhoto ? 20_000 : withPdf ? 14_000 : 8000),
+        method: "POST", body, redirect: "error", signal: AbortSignal.timeout(timeout),
         headers: { "Content-Type": "application/json", "X-Idromardi-Timestamp": timestamp, "X-Idromardi-Signature": signature },
       });
       if (withPdf && result.ok && result.headers.get("content-type")?.startsWith("application/pdf")) {

@@ -23,7 +23,7 @@ export function billYear(bill: BillDocument) {
   return year?.[1] ?? "";
 }
 
-export function filterBills(bills: BillDocument[], search: string, year: string) {
+export function filterBills<Bill extends BillDocument>(bills: Bill[], search: string, year: string) {
   const terms = normalize(search.trim()).split(/\s+/).filter(Boolean);
   return bills.filter(bill => {
     if (year && year !== billYear(bill)) return false;
