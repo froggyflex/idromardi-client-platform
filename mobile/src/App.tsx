@@ -350,9 +350,9 @@ function Workspace() {
       <Text style={styles.secondary}>{temporary ? "Scegli una nuova password per accedere." : "Usa le credenziali del portale Idromardi."}</Text>
       {error && <Notice error>{error}</Notice>}
       {!temporary ? <>
-        <Text style={styles.label}>Numero utenza</Text>
-        <TextInput accessibilityLabel="Numero utenza" style={styles.input} value={identifier} onChangeText={setIdentifier}
-          autoCapitalize="none" autoCorrect={false} autoComplete="username" editable={!busy} />
+        <Text style={styles.label}>Codice di accesso</Text>
+        <TextInput accessibilityLabel="Codice di accesso" style={styles.input} value={identifier} onChangeText={setIdentifier}
+          placeholder="IDM-XXXX-XXXX-XXXX-XXXX" autoCapitalize="characters" autoCorrect={false} autoComplete="username" editable={!busy} />
         <Text style={styles.label}>Password</Text>
         <View style={styles.passwordBox}>
           <TextInput accessibilityLabel="Password" style={[styles.input, styles.passwordInput]} value={password} onChangeText={setPassword}
@@ -375,7 +375,7 @@ function Workspace() {
         disabled={busy || !identifier.trim() || !password} action={() => void authenticate()} />
       {temporary
         ? <Button label="Torna all’accesso" disabled={busy} action={() => { setTemporary(false); setPassword(""); setNewPassword(""); setConfirmPassword(""); setError(""); }} />
-        : <><Pressable accessibilityRole="link" style={styles.loginLink} onPress={() => void openPortal("/?recupera=1")}>
+        : <><Pressable accessibilityRole="link" style={styles.loginLink} onPress={() => void openPortal("/recupera-password")}>
           <Text style={[styles.link, styles.underline]}>Password dimenticata?</Text>
         </Pressable><View style={styles.divider} />
           <Pressable accessibilityRole="link" style={styles.loginLink} onPress={() => void openPortal("/registrati")}>
@@ -398,7 +398,7 @@ function Workspace() {
     <ScrollView key={screen} scrollEnabled={!zoomingPhoto} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       {visibleError && <Notice error>{visibleError}</Notice>}
       {screen === "account" ? <>
-        <View style={styles.card}><Text style={styles.cardTitle}>Numero utenza di accesso</Text><Text style={styles.text}>{session.accessIdentifier}</Text></View>
+        <View style={styles.card}><Text style={styles.cardTitle}>Codice di accesso</Text><Text style={styles.text}>{session.accessIdentifier}</Text></View>
         <Button label="Apri il portale clienti" action={() => void openPortal("/")} />
         <Button label="Esci" disabled={busy} action={() => {
           if (draft?.photo?.reference !== pending?.payload.photo?.reference) removeReadingPhoto(draft?.photo?.reference);

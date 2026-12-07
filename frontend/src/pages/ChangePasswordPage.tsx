@@ -63,7 +63,7 @@ export function ChangePasswordPage({ accessIdentifier, onPasswordChanged }: Chan
             </span>
             <div>
               <h2>Cambia password</h2>
-              <p>Utenza: {accessIdentifier}</p>
+              <p>Codice di accesso {accessIdentifier}</p>
             </div>
             <form onSubmit={handleSubmit}>
               <label>

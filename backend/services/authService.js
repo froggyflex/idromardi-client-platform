@@ -1,8 +1,11 @@
 const pool = require('../config/db');
 const { hashPassword, passwordRevision, verifyPassword } = require('../utils/passwordHash');
-const { normalizeAccessIdentifier } = require('../utils/registrationValidation');
+const { formatPortalCode, normalizeAccessIdentifier, normalizePortalCode } = require('../utils/registrationValidation');
 const { findMatchingUser } = require('./registrationService');
 const jwt = require('jsonwebtoken');
+
+const loginCodeForAccount = `p.account_group_id = CONVERT(a.account_group_id USING ascii) COLLATE ascii_bin
+  AND p.status = 'USED' AND p.current_slot = 1`;
 
 function createSession(user) {
   if (!process.env.JWT_SECRET) {
@@ -35,33 +38,35 @@ function createSession(user) {
 
 async function authenticatePortalUser(identifier, password) {
   const accessIdentifier = normalizeAccessIdentifier(identifier);
+  if (!accessIdentifier) return null;
+  const portalCode = normalizePortalCode(accessIdentifier);
 
   const [rows] = await pool.execute(
     `
       SELECT
-        id,
-        account_group_id,
-        id_auto,
-        id_user,
-        id_Condominio,
-        email,
+        a.id,
+        a.account_group_id,
+        a.id_auto,
+        a.email,
         '' AS phone,
-        access_identifier,
-        password_hash,
-        password_salt,
-        must_change_password,
-        temp_password_expires_at
-      FROM activated_portal_users
-      WHERE access_identifier = ?
-        AND status = 'ACTIVE'
-        AND password_hash IS NOT NULL
-        AND password_salt IS NOT NULL
-      ORDER BY activated_at DESC
+        a.access_identifier,
+        a.password_hash,
+        a.password_salt,
+        a.must_change_password,
+        a.temp_password_expires_at,
+        p.code AS portal_code
+      FROM activated_portal_users a
+      LEFT JOIN portal_activation_codes p ON ${loginCodeForAccount}
+      WHERE ${portalCode ? 'p.code' : 'a.access_identifier'} = ?
+        AND a.status = 'ACTIVE'
+        AND a.password_hash IS NOT NULL
+        AND a.password_salt IS NOT NULL
+      ORDER BY a.activated_at DESC, a.id, p.created_at
     `,
-    [accessIdentifier],
+    [portalCode ? portalCode.slice(4).replaceAll('-', '') : accessIdentifier],
   );
 
-  if (!rows.length) return null;
+  if (!rows.length || new Set(rows.map(row => row.account_group_id)).size !== 1) return null;
 
   let matchedUser = null;
 
@@ -103,7 +108,7 @@ async function authenticatePortalUser(identifier, password) {
     idAuto: matchedUser.id_auto,
     email: matchedUser.email,
     phone: matchedUser.phone,
-    accessIdentifier: matchedUser.access_identifier,
+    accessIdentifier: formatPortalCode(matchedUser.portal_code) || matchedUser.access_identifier,
     mustChangePassword: matchedUser.must_change_password,
     passwordSalt: matchedUser.password_salt,
   });
@@ -150,7 +155,6 @@ async function updateTemporaryPassword(identifier, currentPassword, newPassword)
 }
 
 async function verifyPasswordResetIdentity(payload) {
-  const accessIdentifier = normalizeAccessIdentifier(payload.numeroUtenza);
   const match = await findMatchingUser(payload);
 
   if (!match) {
@@ -159,27 +163,23 @@ async function verifyPasswordResetIdentity(payload) {
 
   const [rows] = await pool.execute(
     `
-      SELECT account_group_id, id, id_auto, email, '' AS phone, access_identifier, password_salt
-      FROM activated_portal_users
-      WHERE (
-          access_identifier = ?
-          OR (
-            id_Condominio = ?
-            AND id_user IN (${match.userIds.map(() => '?').join(', ')})
-          )
-        )
-        AND status = 'ACTIVE'
-      ORDER BY activated_at DESC
-      LIMIT 1
+      SELECT a.account_group_id, a.id, a.id_auto, a.email, '' AS phone, a.access_identifier, a.password_salt,
+        p.code AS portal_code
+      FROM activated_portal_users a
+      LEFT JOIN portal_activation_codes p ON ${loginCodeForAccount}
+      WHERE a.id_auto IN (${match.users.map(() => '?').join(', ')}) AND a.status = 'ACTIVE'
+      ORDER BY a.activated_at DESC
     `,
-    [accessIdentifier, match.idCondominio, ...match.userIds],
+    match.users.map(user => user.id_auto),
   );
 
-  if (!rows[0]?.password_salt) {
+  const user = rows[0];
+  if (!user?.password_salt || !user.access_identifier || new Set(rows.map(row => row.account_group_id)).size !== 1) {
     return { ok: false, reason: 'ACCOUNT_NOT_ACTIVE' };
   }
+  if (rows.some(row => row.portal_code)) return { ok: false, reason: 'PORTAL_CODE_REQUIRED' };
 
-  const user = rows[0];
+  const accessIdentifier = user.access_identifier;
   const resetToken = jwt.sign(
     {
       purpose: 'password_reset',
@@ -219,20 +219,20 @@ async function resetPasswordWithToken(resetToken, newPassword) {
 
   const [changed] = await pool.execute(
     `
-      UPDATE activated_portal_users
+      UPDATE activated_portal_users a
       SET
         password_hash = ?,
         password_salt = ?,
         must_change_password = 0,
         temp_password_expires_at = NULL,
-        access_identifier = ?,
         password_changed_at = NOW(),
         updated_at = NOW()
-      WHERE account_group_id = ?
-        AND status = 'ACTIVE'
-        AND SHA2(password_salt, 256) = ?
+      WHERE a.account_group_id = ?
+        AND a.status = 'ACTIVE'
+        AND SHA2(a.password_salt, 256) = ?
+        AND NOT EXISTS (SELECT 1 FROM portal_activation_codes p WHERE ${loginCodeForAccount})
     `,
-    [hash, salt, decoded.accessIdentifier, decoded.accountGroupId, decoded.passwordRevision],
+    [hash, salt, decoded.accountGroupId, decoded.passwordRevision],
   );
   if (!changed.affectedRows) return null;
 
