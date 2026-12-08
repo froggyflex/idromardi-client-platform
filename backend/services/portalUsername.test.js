@@ -13,6 +13,7 @@ const secret = 'fixture-session-signing-key';
 
 function fixture({ enrolled = true, ambiguous = false } = {}) {
   const identifier = '40070001';
+  const verifications = [];
   const accounts = [1, 2].map(id => ({
     id, account_group_id: ambiguous ? `group-${id}` : 'meter-group', id_auto: `meter-${id}`,
     access_identifier: identifier, password_salt: 'salt', password_hash: 'hash',
@@ -47,13 +48,16 @@ function fixture({ enrolled = true, ambiguous = false } = {}) {
     if (name === '../config/db') return pool;
     if (name === './registrationService') return { findMatchingUser: async () => ({ users: accounts }) };
     if (name === '../utils/passwordHash') return {
-      verifyPassword: value => value === 'test-password',
+      verifyPassword: async (value, salt, hash) => {
+        verifications.push({ salt, hash });
+        return value === 'test-password';
+      },
       hashPassword: () => ({ hash: 'changed-hash', salt: 'changed-salt' }), passwordRevision: value => value,
     };
     return load(name);
   };
   service._compile(fs.readFileSync(filename, 'utf8'), filename);
-  return { ...service.exports, identifier };
+  return { ...service.exports, identifier, verifications };
 }
 
 test('IDM sign-in identifies the whole previously registered account and returns the canonical username', async t => {
@@ -65,7 +69,11 @@ test('IDM sign-in identifies the whole previously registered account and returns
   assert.equal(session.accessIdentifier, idm);
   assert.equal(jwt.verify(session.token, secret).accountGroupId, 'meter-group');
   assert.equal((await user.authenticatePortalUser(user.identifier, 'test-password')).accessIdentifier, idm);
+  const before = user.verifications.length;
   assert.equal(await user.authenticatePortalUser(idm, 'wrong-password'), null);
+  assert.equal(user.verifications.length - before, 1);
+  assert.equal(await user.authenticatePortalUser('40099002', 'wrong-password'), null);
+  assert.equal(user.verifications.length - before, 2);
   assert.equal(await fixture({ ambiguous: true }).authenticatePortalUser(user.identifier, 'test-password'), null);
   assert.equal(normalizeAccessIdentifier('IDM-40070001'), '');
 });

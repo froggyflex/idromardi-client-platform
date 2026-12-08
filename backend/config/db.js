@@ -1,4 +1,5 @@
 const mysql = require('mysql2/promise');
+const { guardPool, poolCapacity } = require('./guardedPool');
 require('./env');
 
 const requiredEnv = ['DB_HOST', 'DB_USER', 'DB_NAME', 'DB_PORT'];
@@ -8,19 +9,18 @@ if (missingEnv.length > 0) {
   throw new Error(`Missing database environment variables: ${missingEnv.join(', ')}`);
 }
 
+const capacity = poolCapacity();
 const pool = mysql.createPool({
   host: process.env.DB_HOST,
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
   port: process.env.DB_PORT,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
-  connectTimeout: Number(process.env.DB_CONNECT_TIMEOUT_MS || 8000),
+  waitForConnections: false,
+  connectionLimit: capacity.slots,
+  connectTimeout: capacity.connectTimeout,
   dateStrings: true,
-  charset: "utf8mb4"
+  charset: "UTF8MB4_UNICODE_CI"
 });
-pool.query("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");
 
-module.exports = pool;
+module.exports = guardPool(pool, capacity);

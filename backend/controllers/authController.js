@@ -6,6 +6,7 @@ const {
 } = require('../services/authService');
 const { registerWithActivationCode } = require('../services/registrationService');
 const { allowRedemption, recoveryBridge } = require('../services/portalRecoveryBridge');
+const { clientAddress } = require('../middleware/authCapacity');
 const {
   normalizePortalCode,
   normalizeRegistrationPayload,
@@ -15,14 +16,13 @@ const {
 
 async function login(req, res, next) {
   try {
-    const numeroUtenza = String(req.body.numeroUtenza || req.body.accessIdentifier || '').trim();
-    const password = String(req.body.password || '');
-
-    if (!numeroUtenza || !password) {
+    const { numeroUtenza, accessIdentifier, password } = req.body ?? {};
+    const identifier = numeroUtenza || accessIdentifier;
+    if (typeof identifier !== 'string' || !identifier.trim() || typeof password !== 'string' || !password) {
       return res.status(400).json({ message: 'Codice di accesso e password sono obbligatori.' });
     }
 
-    const session = await authenticatePortalUser(numeroUtenza, password);
+    const session = await authenticatePortalUser(identifier, password);
 
     if (!session) {
       return res.status(401).json({ message: 'Credenziali non valide.' });
@@ -36,11 +36,11 @@ async function login(req, res, next) {
 
 async function changeTemporaryPassword(req, res, next) {
   try {
-    const numeroUtenza = String(req.body.numeroUtenza || req.body.accessIdentifier || '').trim();
-    const currentPassword = String(req.body.currentPassword || '');
-    const newPassword = String(req.body.newPassword || '');
+    const { numeroUtenza, accessIdentifier, currentPassword, newPassword } = req.body ?? {};
+    const identifier = numeroUtenza || accessIdentifier;
 
-    if (!numeroUtenza || !currentPassword || !newPassword) {
+    if (typeof identifier !== 'string' || !identifier.trim() ||
+      typeof currentPassword !== 'string' || !currentPassword || typeof newPassword !== 'string' || !newPassword) {
       return res.status(400).json({ message: 'Compila tutti i campi.' });
     }
 
@@ -48,7 +48,7 @@ async function changeTemporaryPassword(req, res, next) {
       return res.status(400).json({ message: 'La nuova password deve avere almeno 8 caratteri.' });
     }
 
-    const result = await updateTemporaryPassword(numeroUtenza, currentPassword, newPassword);
+    const result = await updateTemporaryPassword(identifier, currentPassword, newPassword);
 
     if (!result) {
       return res.status(401).json({ message: 'Password temporanea non valida.' });
@@ -69,7 +69,7 @@ async function forgotPassword(req, res, next) {
       const payload = normalizeRegistrationPayload({ ...body, activationCode: suppliedIdm, password: body.password || body.newPassword });
       const validationError = validatePortalRecoveryPayload(payload);
       if (validationError) return res.status(400).json({ message: validationError });
-      if (!(await allowRedemption(req.ip))) return res.status(429).json({ message: 'Troppi tentativi. Riprova tra qualche minuto.' });
+      if (!(await allowRedemption(clientAddress(req)))) return res.status(429).json({ message: 'Troppi tentativi. Riprova tra qualche minuto.' });
       const { accessIdentifier } = await registerWithActivationCode(payload);
       void recoveryBridge('portalRecoveryChanged', null, { identifier: accessIdentifier })
         .catch(error => console.warn('[Password change notification]', error.statusCode || error.name));

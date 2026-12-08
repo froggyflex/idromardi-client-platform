@@ -117,6 +117,8 @@ app.use((req, res, next) => {
 });
 
 app.use("/api/portal/self-readings", require("./routes/customerReadingsRoutes"));
+app.use("/api/registration", express.json({ limit: "8kb" }), registrationRoutes);
+app.use("/api/auth", express.json({ limit: "8kb" }), authRoutes);
 app.use(express.json());
 
 /* =========================
@@ -147,8 +149,6 @@ app.get("/api/debug", (_req, res) => {
 /* =========================
    ROUTES
 ========================= */
-app.use("/api/registration", registrationRoutes);
-app.use("/api/auth", authRoutes);
 app.use("/api/portal", portalRoutes);
 
 app.get("/api/debug", (_req, res) => {
@@ -176,7 +176,10 @@ app.get("/api/debug/storage", (_req, res) => {
    ERROR HANDLER
 ========================= */
 app.use((err, req, res, _next) => {
-  if (req.path.startsWith("/api/auth/")) {
+  if (res.headersSent) return _next(err);
+  if (err.retryAfter) return res.status(503).set("Retry-After", String(err.retryAfter))
+    .json({ code: err.code, message: err.publicMessage });
+  if (req.path.startsWith("/api/auth/") || req.path.startsWith("/api/registration/")) {
     const category = err.code || err.type || err.name;
     console.error("[Portal authentication]", category);
     logToFile("AUTH ERROR: " + category);

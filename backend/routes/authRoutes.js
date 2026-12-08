@@ -1,5 +1,6 @@
 const express = require('express');
 const authenticate = require('../middleware/authMiddleware');
+const { protectAuth, clientAddress } = require('../middleware/authCapacity');
 const { recoveryBridge, clientKey } = require('../services/portalRecoveryBridge');
 const {
   authVersion,
@@ -11,7 +12,7 @@ const {
 const router = express.Router();
 
 router.get('/version', authVersion);
-router.post('/login', login);
+router.post('/login', protectAuth('login'), login);
 router.post('/forgot-password', forgotPassword);
 function recoveryRoute(operation, input, signedIn = false) {
   return async (req, res, next) => {
@@ -27,7 +28,7 @@ function recoveryRoute(operation, input, signedIn = false) {
 router.post('/recovery/request', recoveryRoute('portalRecoveryRequest', (req, body) => ({
   identifier: typeof body.identifier === 'string' ? body.identifier.slice(0, 80) : '',
   callback: typeof body.callback === 'string' ? body.callback.slice(0, 25) : '',
-  assistance: body.assistance === true, client: clientKey(req.ip),
+  assistance: body.assistance === true, client: clientKey(clientAddress(req)),
 })));
 router.get('/recovery/email', authenticate, recoveryRoute('portalRecoveryStatus', () => ({}), true));
 router.post('/recovery/email', authenticate, recoveryRoute('portalRecoveryVerify', (_req, body) => ({
@@ -37,6 +38,6 @@ router.post('/recovery/email', authenticate, recoveryRoute('portalRecoveryVerify
 router.post('/recovery/email/confirm', authenticate, recoveryRoute('portalRecoveryConfirm', (_req, body) => ({
   code: typeof body.code === 'string' ? body.code.slice(0, 25) : '',
 }), true));
-router.post('/change-temporary-password', changeTemporaryPassword);
+router.post('/change-temporary-password', protectAuth('login'), changeTemporaryPassword);
 
 module.exports = router;
