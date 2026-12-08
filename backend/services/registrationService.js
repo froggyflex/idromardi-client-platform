@@ -220,7 +220,11 @@ function matchesHolder(user, payload) {
     (!hasFiscalCode || fiscalCode === payload.fiscalCode));
 }
 
-async function recoverPortalAccount(connection, activation, accessIdentifier, payload) {
+const recoveryTicketQuery = `SELECT id FROM portal_password_recovery
+  WHERE secret_hash = ? AND code_id = ? AND account_group_id = ?
+    AND expires_at > UTC_TIMESTAMP(3) AND used_at IS NULL AND revoked_at IS NULL`;
+
+async function recoverPortalAccount(connection, activation, accessIdentifier, digest, password) {
   const accountGroupId = activation.account_group_id;
   if (!accountGroupId) throw invalidRecovery();
   const [accounts] = await connection.execute(`
@@ -232,16 +236,9 @@ async function recoverPortalAccount(connection, activation, accessIdentifier, pa
     [...snapshot].sort().some((id, index) => id !== accountMeters[index]) || accounts.some(account => account.status !== 'ACTIVE')) {
     throw invalidRecovery();
   }
-  const digest = crypto.createHash('sha256').update(payload.recoveryCode).digest('hex');
-  const [[ticket]] = await connection.execute(`
-    SELECT id FROM portal_password_recovery
-    WHERE secret_hash = ? AND code_id = ? AND account_group_id = ?
-      AND expires_at > UTC_TIMESTAMP(3) AND used_at IS NULL AND revoked_at IS NULL
-    FOR UPDATE
-  `, [digest, activation.id, accountGroupId]);
+  const [[ticket]] = await connection.execute(`${recoveryTicketQuery} FOR UPDATE`, [digest, activation.id, accountGroupId]);
   if (!ticket) throw invalidRecovery();
 
-  const password = hashPassword(payload.password);
   const [consumed] = await connection.execute(`
     UPDATE portal_password_recovery SET used_at = UTC_TIMESTAMP(3)
     WHERE id = ? AND expires_at > UTC_TIMESTAMP(3) AND used_at IS NULL AND revoked_at IS NULL
@@ -268,11 +265,19 @@ async function registerWithActivationCode(payload) {
   const expectedStatus = recovery ? 'USED' : 'AVAILABLE';
   try {
     const [[location]] = await pool.execute(
-      'SELECT condominio_id FROM portal_activation_codes WHERE code = ? AND current_slot = 1 AND status = ?',
+      'SELECT id, account_group_id, condominio_id FROM portal_activation_codes WHERE code = ? AND current_slot = 1 AND status = ?',
       [code, expectedStatus],
     );
     if (!location) throw unavailable();
-    const password = recovery ? null : hashPassword(payload.password);
+    let digest;
+    if (recovery) {
+      if (!location.account_group_id) throw unavailable();
+      digest = crypto.createHash('sha256').update(payload.recoveryCode).digest('hex');
+      const [[ticket]] = await pool.execute(recoveryTicketQuery, [digest, location.id, location.account_group_id]);
+      if (!ticket) throw unavailable();
+    }
+    // Hash before entering the transaction. Recovery rechecks and locks the ticket before use.
+    const password = await hashPassword(payload.password);
     return await withRegistrationTransaction(async (connection) => {
       // Take the same condominium lock as the operator's code registry.
       const [[condominium]] = await connection.execute(
@@ -285,7 +290,7 @@ async function registerWithActivationCode(payload) {
         WHERE code = ? AND condominio_id = ? AND current_slot = 1 AND status = ? FOR UPDATE
       `, [code, condominium.id, expectedStatus]);
       if (!activation) throw unavailable();
-      if (recovery) return recoverPortalAccount(connection, activation, accessIdentifier, payload);
+      if (recovery) return recoverPortalAccount(connection, activation, accessIdentifier, digest, password);
       const [meters] = await connection.execute(`
         SELECT u.id AS id_auto, u.id_user, u.Interno, u.Nome, u.Cognome, u.C_F, u.Doppio_Contatore, g.id AS group_ref
         FROM utenze_v2 u
@@ -338,6 +343,7 @@ async function registerWithActivationCode(payload) {
       return { accessIdentifier };
     });
   } catch (error) {
+    if (error.retryAfter) throw error;
     if (error.statusCode === 404) throw error;
     if (error.statusCode === 409 || error.code === 'ER_DUP_ENTRY') throw unavailable();
     console.error('[Portal activation]', error.code || error.name);

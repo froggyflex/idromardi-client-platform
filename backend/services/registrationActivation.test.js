@@ -28,9 +28,13 @@ function fixture({ stale = false, existing = false, failHistory = false, fiscalC
   if (recovery) Object.assign(state, { ticketUsed: false, otherTicketsRevoked: false, assistanceClosed: false, password: 'old-password' });
   let snapshot;
   const pool = {
-    async execute(_query, [code, status]) {
+    async execute(query, [code, status, group]) {
+      if (query.includes('FROM portal_password_recovery')) {
+        return [!expired && !state.ticketUsed && code === secretHash && status === activation.id &&
+          group === activation.account_group_id ? [{ id: 'ticket' }] : []];
+      }
       assert.equal(code, 'ABCDEFGHJKMNPQRS');
-      return [(state.used ? 'USED' : 'AVAILABLE') === status ? [{ condominio_id: 'condominium' }] : []];
+      return [(state.used ? 'USED' : 'AVAILABLE') === status ? [{ ...activation, condominio_id: 'condominium' }] : []];
     },
     async getConnection() {
       return {

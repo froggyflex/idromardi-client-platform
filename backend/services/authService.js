@@ -6,6 +6,8 @@ const jwt = require('jsonwebtoken');
 
 const loginCodeForAccount = `p.account_group_id = CONVERT(a.account_group_id USING ascii) COLLATE ascii_bin
   AND p.status = 'USED' AND p.current_slot = 1`;
+const dummySalt = '00000000000000000000000000000000';
+const dummyHash = '0'.repeat(64);
 
 function createSession(user) {
   if (!process.env.JWT_SECRET) {
@@ -66,12 +68,19 @@ async function authenticatePortalUser(identifier, password) {
     [portalCode ? portalCode.slice(4).replaceAll('-', '') : accessIdentifier],
   );
 
-  if (!rows.length || new Set(rows.map(row => row.account_group_id)).size !== 1) return null;
+  if (!rows.length || new Set(rows.map(row => row.account_group_id)).size !== 1) {
+    await verifyPassword(password, dummySalt, dummyHash);
+    return null;
+  }
 
   let matchedUser = null;
+  const checked = new Set();
 
   for (const row of rows) {
-    const isValidPassword = verifyPassword(
+    const key = `${row.password_salt}:${row.password_hash}`;
+    if (checked.has(key)) continue;
+    checked.add(key);
+    const isValidPassword = await verifyPassword(
       password,
       row.password_salt,
       row.password_hash,
@@ -122,7 +131,7 @@ async function updateTemporaryPassword(identifier, currentPassword, newPassword)
   }
 
   const decoded = jwt.verify(session.token, process.env.JWT_SECRET);
-  const { hash, salt } = hashPassword(newPassword);
+  const { hash, salt } = await hashPassword(newPassword);
 
   const [changed] = await pool.execute(
     `
@@ -215,7 +224,7 @@ async function resetPasswordWithToken(resetToken, newPassword) {
     return null;
   }
 
-  const { hash, salt } = hashPassword(newPassword);
+  const { hash, salt } = await hashPassword(newPassword);
 
   const [changed] = await pool.execute(
     `

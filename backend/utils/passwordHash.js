@@ -1,19 +1,28 @@
 const crypto = require('crypto');
+const { promisify } = require('node:util');
+const { createCapacityGate, integerSetting } = require('../config/capacity');
 
 const ITERATIONS = 120000;
 const KEY_LENGTH = 32;
 const DIGEST = 'sha256';
+const pbkdf2 = promisify(crypto.pbkdf2);
+const acquire = createCapacityGate({
+  slots: integerSetting(process.env.PASSWORD_HASH_CONCURRENCY, 2, 1, 8),
+  queueLimit: integerSetting(process.env.PASSWORD_HASH_QUEUE_LIMIT, 8, 0, 40),
+  waitMs: integerSetting(process.env.PASSWORD_HASH_QUEUE_WAIT_MS, 1200, 100, 8000),
+  resource: 'PASSWORD_HASH',
+});
 
-function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
-  const hash = crypto
-    .pbkdf2Sync(password, salt, ITERATIONS, KEY_LENGTH, DIGEST)
-    .toString('hex');
-
-  return { hash, salt };
+async function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const release = await acquire();
+  try {
+    const hash = await pbkdf2(password, salt, ITERATIONS, KEY_LENGTH, DIGEST);
+    return { hash: hash.toString('hex'), salt };
+  } finally { release(); }
 }
 
-function verifyPassword(password, salt, expectedHash) {
-  const { hash } = hashPassword(password, salt);
+async function verifyPassword(password, salt, expectedHash) {
+  const { hash } = await hashPassword(password, salt);
   const hashBuffer = Buffer.from(hash, 'hex');
   const expectedBuffer = Buffer.from(expectedHash, 'hex');
 
