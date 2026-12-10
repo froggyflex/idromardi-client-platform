@@ -2,6 +2,10 @@
 
 Standalone customer app for Android and iPhone. Customers sign in with their portal credentials, check the reading windows for their meters, and send readings with a required meter photo to the Idromardi staff review queue. They can look up readings and issued bills for each supply in **Dettagli**. See `docs/customer-self-readings.md` in `idromardi-v2` for the API deployment order.
 
+**Assistenza** includes **Richieste**, where customers can open a ticket and
+follow operator replies from the same account used on the website, and
+**Assistente**, which uses the existing portal chatbot.
+
 ## Windows
 
 Open PowerShell in this `mobile` directory and use Node 22 or later.

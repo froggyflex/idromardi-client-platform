@@ -37,10 +37,13 @@ function apiBase() {
   return configured;
 }
 
-async function request<T>(path: string, token?: string, body?: object, timeout = 15_000): Promise<T> {
+async function request<T>(path: string, token?: string, body?: object, timeout = 15_000, signal?: AbortSignal): Promise<T> {
   const base = apiBase();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort);
   try {
     const response = await fetch(base + path, {
       method: body ? "POST" : "GET",
@@ -58,7 +61,10 @@ async function request<T>(path: string, token?: string, body?: object, timeout =
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw new Error("Connessione interrotta. Controlla la rete e riprova.");
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
 }
 
 async function requestReadingData<T>(path: string, token: string, isCurrent: () => boolean): Promise<T> {
@@ -104,6 +110,41 @@ export const listHistory = (token: string, supplyId: string, offset: number, isC
     root + "/history?supplyId=" + encodeURIComponent(supplyId) + "&offset=" + offset, token, isCurrent);
 export const listBills = (token: string, supplyId: string, isCurrent: () => boolean) =>
   requestReadingData<{ bills: BillDocument[] }>(root + "/bills?supplyId=" + encodeURIComponent(supplyId), token, isCurrent);
+
+export type SupportCategory = "BILLING" | "READING" | "PROFILE" | "OTHER";
+export type SupportStatus = "NEW" | "IN_PROGRESS" | "WAITING_CUSTOMER" | "RESOLVED";
+export type SupportRequest = {
+  id: string; subject: string; category: SupportCategory; status: SupportStatus;
+  version: number; updated_at: string; unread?: number;
+};
+export type SupportMessage = { id: string; sender: "CUSTOMER" | "OPERATOR"; body: string; created_at: string };
+export type SupportThread = { request: SupportRequest; messages: SupportMessage[]; hasMore: boolean };
+export type SupportLink = { id: string; number: number | string; interno: string | null; scala: string | null; building: string | null };
+export type NewSupportRequest = { subject: string; category: SupportCategory; utenzaId: string | null; body: string };
+
+const supportRoot = "/api/portal/support";
+const supportRequestPath = (id: string) => supportRoot + "/requests/" + encodeURIComponent(id);
+
+export const support = {
+  list: (token: string, page: number, signal: AbortSignal) =>
+    request<{ items: SupportRequest[]; total: number; pageSize: number }>(supportRoot + "/requests?page=" + page, token, undefined, 15_000, signal),
+  identity: (token: string, signal: AbortSignal) =>
+    request<{ links: SupportLink[] }>(supportRoot + "/identity", token, undefined, 15_000, signal),
+  thread: (token: string, id: string, signal: AbortSignal, before?: string) =>
+    request<SupportThread>(supportRequestPath(id) + (before ? "?before=" + encodeURIComponent(before) : ""), token, undefined, 15_000, signal),
+  markRead: (token: string, id: string, messageId: string, signal: AbortSignal) =>
+    request<{ success: boolean }>(supportRequestPath(id) + "/read", token, { messageId }, 15_000, signal),
+  create: (token: string, draft: NewSupportRequest & { id: string }, signal: AbortSignal) =>
+    request<SupportThread>(supportRoot + "/requests", token, draft, 15_000, signal),
+  reply: (token: string, id: string, message: { id: string; body: string }, signal: AbortSignal) =>
+    request<SupportThread>(supportRequestPath(id) + "/messages", token, message, 15_000, signal),
+};
+
+export async function askPortalAssistant(token: string, message: string, signal: AbortSignal) {
+  const result = await request<{ answer?: string }>("/api/portal/chat", token, { message }, 45_000, signal);
+  if (typeof result.answer !== "string" || !result.answer.trim()) throw new Error("Risposta dell’assistente non disponibile. Riprova.");
+  return result.answer;
+}
 
 export async function downloadBill(token: string, supplyId: string, bill: BillDocument, signal: AbortSignal) {
   const query = new URLSearchParams({ supplyId, source: bill.source, documentId: bill.id });
