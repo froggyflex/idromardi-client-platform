@@ -8,6 +8,8 @@ const { normalizeAccessIdentifier, normalizePortalCode } = require('../utils/reg
 const policies = {
   login: { seconds: 300, ip: 60, identifier: 10 },
   registration: { seconds: 900, ip: 30, identifier: 5 },
+  accountDeletion: { seconds: 300, ip: 25, identifier: 5 },
+  assistant: { seconds: 60, ip: 100, identifier: 12 },
 };
 
 function clientAddress(req) {
@@ -40,8 +42,9 @@ function authCapacity(database = db, time = Date.now, metric = createMetrics('CU
         publicMessage: 'Accesso al portale temporaneamente non disponibile.' });
       const body = req.body ?? {};
       const raw = operation === 'login' ? body.numeroUtenza || body.accessIdentifier : body.activationCode;
-      const identifier = typeof raw === 'string' && raw.length <= 160
-        ? (operation === 'login' ? normalizeAccessIdentifier(raw) : normalizePortalCode(raw)) : '';
+      const identifier = ['accountDeletion', 'assistant'].includes(operation) ? req.user.accountGroupId
+        : typeof raw === 'string' && raw.length <= 160
+          ? (operation === 'login' ? normalizeAccessIdentifier(raw) : normalizePortalCode(raw)) : '';
       const ip = clientAddress(req);
       const now = Math.floor(time() / 1000);
       const end = (Math.floor(now / policy.seconds) + 1) * policy.seconds;

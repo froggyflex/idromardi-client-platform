@@ -4,6 +4,7 @@ const OpenAI = require("openai");
 const crypto = require("crypto");
 const { readFile, realpath, stat } = require("node:fs/promises");
 const path = require("node:path");
+const { billingSummary } = require("./assistantPrivacy");
 
 const BASE_URL = process.env.BASE_URL || "";
 const DOCUMENTS_BASE_URL =
@@ -45,62 +46,31 @@ function getOpenAiClient() {
   return openAiClient;
 }
 
-function buildAssistantContext(portalData) {
-  return {
-    customer: portalData.customer,
-    latestInvoice: portalData.latestInvoice,
-    invoices: portalData.invoices?.slice(0, 12) || [],
-    billDocuments: portalData.billDocumentRows?.slice(0, 12) || [],
-  };
-}
-
 async function askPortalAssistant(accountGroupId, message) {
-  const portalData = await getPortalDataByAccountGroupId(accountGroupId);
-
-  if (!portalData) {
-    throw Object.assign(new Error("Profilo non trovato."), { statusCode: 404 });
+  const rows = await getRowsByAccountGroupId(accountGroupId);
+  if (!rows.length) {
+    throw Object.assign(new Error("Profilo non trovato."), { statusCode: 404, publicMessage: "Profilo non trovato." });
   }
-
-  const context = buildAssistantContext(portalData);
-  const normalizedMessage = String(message || "").trim();
-
-  const response = await getOpenAiClient().responses.create({
-    model: "gpt-5.1",
-    input: [
-      {
-        role: "system",
-        content: `
-Sei l'assistente ufficiale del portale clienti Idromardi.
-
-Devi aiutare il cliente esclusivamente usando i dati forniti nel contesto.
-
-Regole:
-- Rispondi sempre in italiano.
-- Non inventare mai importi, letture, date, stati o documenti.
-- Se un dato non e presente, scrivi: "Dato non disponibile nel portale."
-- Non mostrare JSON o dati grezzi.
-- Mantieni le risposte brevi e leggibili.
-- Non usare Markdown con asterischi.
-
-Se parli di una bolletta, indica periodo, consumo, importo, stato e disponibilita del PDF.
-        `.trim(),
-      },
-      {
-        role: "user",
-        content: `
-CONTESTO CLIENTE:
-${JSON.stringify(context, null, 2)}
-
-MESSAGGIO CLIENTE:
-${normalizedMessage}
-
-Rispondi solo alla domanda del cliente usando esclusivamente il contesto disponibile.
-        `.trim(),
-      },
-    ],
-  });
-
-  return response.output_text || "Non sono riuscito a generare una risposta.";
+  const ids = rows.map(row => row.utenza_id).filter(Boolean);
+  const invoices = await getInvoiceRowsByUtenzeIds(ids, { recentOnly: true });
+  const summary = billingSummary(invoices.map(mapInvoiceRow));
+  try {
+    const response = await getOpenAiClient().responses.create({
+      model: "gpt-5.1",
+      store: false,
+      max_output_tokens: 750,
+      instructions: "Sei l’assistente del portale Idromardi. Rispondi brevemente in italiano e senza Markdown. " +
+        "Usa solo il riepilogo fornito per rispondere su importi, consumi, periodi e stati. " +
+        "Per i PDF indirizza a Bollette nel portale o a Dettagli nell’app, senza garantire la disponibilità del file. " +
+        "Per altre verifiche indirizza a Richieste. Non chiedere credenziali o dati personali e non ripetere dati personali ricevuti.",
+      input: JSON.stringify({ riepilogo_bollette: summary, domanda: message }),
+    }, { timeout: 35_000, maxRetries: 0 });
+    return response.output_text?.trim() || "Non sono riuscito a generare una risposta.";
+  } catch (error) {
+    console.warn("[Portal assistant]", error.code || error.name);
+    const message = "Assistente momentaneamente non disponibile. Riprova tra poco.";
+    throw Object.assign(new Error(message), { statusCode: 503, publicMessage: message });
+  }
 }
 
 function formatDate(value) {
@@ -542,7 +512,7 @@ async function getRowsByAccountGroupId(accountGroupId) {
   return rows;
 }
 
-async function getInvoiceRowsByUtenzeIds(utenzaIds) {
+async function getInvoiceRowsByUtenzeIds(utenzaIds, { recentOnly = false } = {}) {
   if (!utenzaIds.length) return [];
 
   const placeholders = utenzaIds.map(() => "?").join(", ");
@@ -591,6 +561,7 @@ async function getInvoiceRowsByUtenzeIds(utenzaIds) {
         ls.period_year DESC,
         ls.period_month DESC,
         fs.created_at DESC
+      ${recentOnly ? "LIMIT 4" : ""}
     `,
     utenzaIds
   );

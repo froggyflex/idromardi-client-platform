@@ -2,6 +2,8 @@ const express = require('express');
 const authenticate = require('../middleware/authMiddleware');
 const { protectAuth, clientAddress } = require('../middleware/authCapacity');
 const { recoveryBridge, clientKey } = require('../services/portalRecoveryBridge');
+const { erasePortalAccount } = require('../services/accountDeletionService');
+const database = require('../config/db');
 const {
   authVersion,
   login,
@@ -39,5 +41,17 @@ router.post('/recovery/email/confirm', authenticate, recoveryRoute('portalRecove
   code: typeof body.code === 'string' ? body.code.slice(0, 25) : '',
 }), true));
 router.post('/change-temporary-password', protectAuth('login'), changeTemporaryPassword);
+router.post('/account/delete', authenticate, protectAuth('accountDeletion'), async (req, res, next) => {
+  try {
+    if (req.body?.confirm !== true) return res.status(400).json({ message: 'Conferma l’eliminazione dell’account.' });
+    await erasePortalAccount(database, req.user, req.body.password);
+    return res.json({ deleted: true, accountId: req.user.accountGroupId });
+  } catch (error) {
+    if (['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(error.code)) {
+      return res.status(503).json({ message: 'Eliminazione temporaneamente non disponibile. Riprova.' });
+    }
+    return next(error);
+  }
+});
 
 module.exports = router;

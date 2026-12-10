@@ -1,0 +1,26 @@
+.portal-privacy {
+  width: min(100% - 32px, 840px);
+  margin: 0 auto;
+  padding: 24px 0 56px;
+  line-height: 1.65;
+}
+.portal-privacy header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.portal-privacy header img { width: min(150px, 42vw); height: auto; }
+.portal-privacy article { background: white; border: 1px solid #d5e0e9; border-radius: 16px; padding: clamp(18px, 5vw, 40px); }
+.portal-privacy h1 { font-size: clamp(1.7rem, 5vw, 2.45rem); line-height: 1.18; }
+.portal-privacy h2 { font-size: 1.25rem; line-height: 1.3; }
+.portal-privacy section { margin-top: 26px; }
+.portal-privacy ul { padding-left: 1.35rem; }
+.portal-privacy a { text-decoration: underline; text-underline-offset: .15em; }
+.portal-deletion { max-width: 640px; }
+.portal-deletion h1 { margin-top: 12px; }
+.portal-deletion .portal-deletion-check { display: flex; flex-direction: row; align-items: center; gap: 10px; }
+.portal-deletion .portal-deletion-check input { width: 18px; height: 18px; flex: 0 0 18px; }
+.portal-deletion .portal-delete-button { background: #aa1732; }
+.chat-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }

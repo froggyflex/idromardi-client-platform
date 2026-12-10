@@ -32,13 +32,15 @@ async function authMiddleware(req, res, next) {
       SELECT password_salt, UNIX_TIMESTAMP(password_changed_at) AS changed_at
       FROM activated_portal_users WHERE id = ? AND account_group_id = ?
     `, [decoded.portalUserId, decoded.accountGroupId]);
-    const current = account?.password_salt && (decoded.passwordRevision
-      ? decoded.passwordRevision === passwordRevision(account.password_salt)
+    const revision = account?.password_salt && passwordRevision(account.password_salt);
+    const current = revision && (decoded.passwordRevision
+      ? decoded.passwordRevision === revision
       : Number.isFinite(decoded.iat) && (!account.changed_at || decoded.iat > Number(account.changed_at)));
     if (!current) return res.status(401).json({ message: "Sessione scaduta. Accedi di nuovo." });
     req.user = {
       portalUserId: decoded.portalUserId,
       accountGroupId: decoded.accountGroupId,
+      passwordRevision: revision,
       temporaryPassword: decoded.temporaryPassword,
       idAuto: decoded.idAuto,
       accessIdentifier: decoded.accessIdentifier,

@@ -9,6 +9,8 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RequestsPage } from './pages/RequestsPage';
+import { DeleteAccountPage } from './pages/DeleteAccountPage';
+import { PrivacyPage } from './pages/PrivacyPage';
 import type { LoginResponse } from './services/api';
 
 export default function App() {
@@ -23,6 +25,7 @@ export default function App() {
   const [mustChangePassword, setMustChangePassword] = useState(
     () => window.localStorage.getItem('portalMustChangePassword') === 'true',
   );
+  const [accountDeleted, setAccountDeleted] = useState(false);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -39,9 +42,10 @@ export default function App() {
     setToken(session.token);
     setAccessIdentifier(session.accessIdentifier);
     setMustChangePassword(session.mustChangePassword);
+    setAccountDeleted(false);
   }
 
-function handleLogout() {
+function handleLogout(accountDeleted = false) {
   localStorage.removeItem("portalToken");
   localStorage.removeItem("portalAccessIdentifier");
   localStorage.removeItem("portalPhone");
@@ -51,8 +55,9 @@ function handleLogout() {
   setToken(null);
   setAccessIdentifier("");
   setMustChangePassword(false);
+  setAccountDeleted(accountDeleted);
 
-  navigate("/");
+  navigate('/', { replace: true });
 }
 
   return (
@@ -65,11 +70,12 @@ function handleLogout() {
           ) : token ? (
             <Navigate to={mustChangePassword ? '/cambia-password' : '/portal'} replace />
           ) : (
-            <LoginPage onLogin={handleLogin} />
+                <LoginPage onLogin={handleLogin} accountDeleted={accountDeleted} />
           )
         }
       />
       <Route path="/registrati" element={<RegisterPage />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
       <Route path="/recupera-password" element={<RegisterPage recovery />} />
       <Route path="/recupera-password/precedente" element={<LoginPage onLogin={handleLogin} legacyRecovery />} />
       <Route
@@ -87,13 +93,14 @@ function handleLogout() {
             <Navigate to="/cambia-password" replace />
           ) : (
             <ProtectedRoute isAuthenticated={Boolean(token)}>
-              <DashboardLayout onLogout={handleLogout} />
+              <DashboardLayout onLogout={() => handleLogout()} />
             </ProtectedRoute>
           )
         }
       >
         <Route index element={<DashboardPage />} />
         <Route path="profilo" element={<ProfilePage />} />
+        <Route path="profilo/elimina-account" element={<DeleteAccountPage onDeleted={() => handleLogout(true)} />} />
         <Route path="richieste" element={<RequestsPage />} />
       </Route>
       <Route path="*" element={<NotFoundPage />} />

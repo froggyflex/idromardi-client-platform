@@ -38,8 +38,8 @@ test("routes app help through the signed-in customer portal", async context => {
     ["POST", `${supportRoot}/requests`, draft, thread],
     ["POST", `${path}/messages`, reply, null],
     ["POST", `${path}/messages`, reply, thread],
-    ["POST", "/api/portal/chat", { message: question }, { answer }],
-    ["POST", "/api/portal/chat", { message: question }, {}],
+    ["POST", "/api/portal/chat", { message: question, consentVersion: "2026-12-10" }, { answer }],
+    ["POST", "/api/portal/chat", { message: question, consentVersion: "2026-12-10" }, {}],
   ];
   const calls = [];
   context.mock.method(globalThis, "fetch", async (url, options) => {

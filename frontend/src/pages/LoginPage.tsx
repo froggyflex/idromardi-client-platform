@@ -9,6 +9,7 @@ import type { LoginResponse } from '../services/api';
 type LoginPageProps = {
   onLogin: (session: LoginResponse) => void;
   legacyRecovery?: boolean;
+  accountDeleted?: boolean;
 };
 
 type ResetForm = {
@@ -29,7 +30,7 @@ const initialResetForm: ResetForm = {
   mobile: '',
 };
 
-export function LoginPage({ onLogin, legacyRecovery: isResetMode = false }: LoginPageProps) {
+export function LoginPage({ onLogin, legacyRecovery: isResetMode = false, accountDeleted = false }: LoginPageProps) {
   const { state } = useLocation();
   const [numeroUtenza, setNumeroUtenza] = useState(() =>
     typeof state?.accessIdentifier === 'string' ? state.accessIdentifier :
@@ -326,6 +327,7 @@ export function LoginPage({ onLogin, legacyRecovery: isResetMode = false }: Logi
                       required
                     />
                   </label>
+                  {accountDeleted && !error && <p role="status" className="form-message form-message-success">Account eliminato.</p>}
                   {error && <p className="form-message form-message-error">{error}</p>}
                   <button className="primary-button login-submit" type="submit">
                     <ShieldCheck size={18} />
@@ -336,6 +338,7 @@ export function LoginPage({ onLogin, legacyRecovery: isResetMode = false }: Logi
                   <Link className="link-button" to="/recupera-password" state={{ accessIdentifier: numeroUtenza }}>
                     Hai dimenticato la password?
                   </Link>
+                  <Link className="link-button" to="/privacy">Informativa sulla privacy</Link>
                 </div>
                 <Link className="register-button registration-cta" to="/registrati">
                   <span className="registration-cta-icon"><UserRoundPlus size={23} /></span>

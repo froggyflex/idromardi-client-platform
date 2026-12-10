@@ -8,12 +8,13 @@ import { StatusBar } from "expo-status-bar";
 import { SymbolView } from "expo-symbols";
 import * as SecureStore from "expo-secure-store";
 import { randomUUID } from "expo-crypto";
-import { ApiError, changePassword, listHistory, listSupplies, logIn, sendReading, type Receipt,
+import { ApiError, changePassword, deletePortalAccount, listHistory, listSupplies, logIn, sendReading, type Receipt,
   type ReadingSummary, type Session, type Submit, type Supply } from "./api";
 import { dateTime, formatDate, number, parseReading, periodName } from "./reading";
 import { HistoryReceipt, HistorySummary, statusLabel } from "./HistorySummary";
 import BillDocuments from "./BillDocuments";
 import SupportScreen from "./SupportScreen";
+import DeleteAccount from "./DeleteAccount";
 import { clearBillCache } from "./bill-cache";
 import MeterPhotoViewer from "./MeterPhotoViewer";
 import ReadingPhotoModal from "./ReadingPhotoModal";
@@ -122,6 +123,7 @@ function Workspace() {
   const suppliesLoad = useRef(0);
   const historyLoad = useRef(0);
   const pendingAccount = useRef("");
+  const deletingAccount = useRef(false);
 
   const supply = supplies?.find(candidate => candidate.id === selectedId)
     ?? (supplies?.length === 1 ? supplies[0] : null);
@@ -263,6 +265,28 @@ function Workspace() {
     catch { setError("Impossibile aprire il sito del portale."); }
   }
 
+  async function eraseAccount(password: string) {
+    const current = active.current;
+    if (!current || deletingAccount.current) return;
+    deletingAccount.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const deletedId = await deletePortalAccount(current.token, password);
+      const key = PENDING + "." + deletedId;
+      const queued = await readStored<Submit>(key).catch(() => undefined);
+      removeReadingPhoto(queued?.photo?.reference);
+      await SecureStore.deleteItemAsync(key, keychain).catch(() => {});
+      removeReadingPhoto(draft?.photo?.reference);
+      removeReadingPhoto(pending?.payload.photo?.reference);
+      setDraft(null);
+      setIdentifier("");
+      await sessionExpired("").catch(() => {});
+      Alert.alert("Account eliminato", "Il tuo accesso all’app e al portale è stato eliminato.");
+    } catch (failure) { await showError(failure, current); }
+    finally { deletingAccount.current = false; setBusy(false); }
+  }
+
   const navigate = useCallback((next: Screen) => {
     if (next === screen) return;
     setError(""); setSuccess(null); setRecords(null); setSummary(undefined); setNextOffset(null);
@@ -386,6 +410,9 @@ function Workspace() {
           <Pressable accessibilityRole="link" style={styles.loginLink} onPress={() => void openPortal("/registrati")}>
             <Text style={styles.link}>Registrati</Text>
           </Pressable></>}
+      <Pressable accessibilityRole="link" style={styles.loginLink} onPress={() => void openPortal("/privacy")}>
+        <Text style={[styles.link, styles.underline]}>Informativa sulla privacy</Text>
+      </Pressable>
     </ScrollView>
   </KeyboardAvoidingView>;
 
@@ -405,11 +432,13 @@ function Workspace() {
       {screen === "account" ? <>
         <View style={styles.card}><Text style={styles.cardTitle}>Codice di accesso</Text><Text style={styles.text}>{session.accessIdentifier}</Text></View>
         <Button label="Apri il portale clienti" action={() => void openPortal("/")} />
+        <Button label="Informativa sulla privacy" action={() => void openPortal("/privacy")} />
         <Button label="Esci" disabled={busy} action={() => {
           if (draft?.photo?.reference !== pending?.payload.photo?.reference) removeReadingPhoto(draft?.photo?.reference);
           setDraft(null);
           void sessionExpired("").catch(() => setError("Impossibile cancellare la sessione dal dispositivo."));
         }} />
+        <DeleteAccount busy={busy} onDelete={value => void eraseAccount(value)} />
       </> : <>
         {refreshing && supplies === null && <View style={styles.meter}>
           <ActivityIndicator />
@@ -525,7 +554,8 @@ function Workspace() {
         }} />}
       </>}
     </ScrollView>}
-    <SupportScreen key={session.token} active={screen === "support"} session={session} onError={showError} />
+    <SupportScreen key={session.token} active={screen === "support"} session={session} onError={showError}
+      onPrivacy={() => void openPortal("/privacy")} />
     {(screen === "home" || screen === "entry") && (canSend || retry) && <View style={styles.action}>
       <Button primary label={busy ? "Invio in corso…" : retry ? "Riprova invio" : screen === "home" ? "Invia autolettura" : "Rivedi e conferma"}
         disabled={busy || (!retry && screen === "entry" && (!typed.trim() || !currentDraft?.photo))}

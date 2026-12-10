@@ -7,6 +7,7 @@ const {
    chatWithPortalAssistant,
 } = require('../controllers/portalController');
 const authMiddleware = require("../middleware/authMiddleware");
+const { protectAuth } = require("../middleware/authCapacity");
 
  
 
@@ -18,7 +19,7 @@ router.get("/me", authMiddleware, getCurrentPortalUser);
 router.put("/profile", authMiddleware, updateCurrentPortalProfile);
 router.get("/invoices/export", authMiddleware, exportCurrentPortalInvoices);
 router.get("/invoices/documents", authMiddleware, listCurrentPortalBillDocuments);
-router.post("/chat", authMiddleware, chatWithPortalAssistant);
+router.post("/chat", authMiddleware, protectAuth("assistant"), chatWithPortalAssistant);
 
 
 module.exports = router;

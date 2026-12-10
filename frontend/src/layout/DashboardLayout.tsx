@@ -11,7 +11,7 @@ type DashboardLayoutProps = {
 
 export function DashboardLayout({ onLogout }: DashboardLayoutProps) {
   const location = useLocation();
-  const active = location.pathname.endsWith('/profilo') ? 'profile' : location.pathname.endsWith('/richieste') ? 'requests' : location.hash === '#invoices' ? 'invoices' : 'overview';
+  const active = location.pathname.startsWith('/portal/profilo') ? 'profile' : location.pathname.endsWith('/richieste') ? 'requests' : location.hash === '#invoices' ? 'invoices' : 'overview';
   const [unread, setUnread] = useState(0);
   useEffect(() => {
     if (location.hash === '#invoices') document.getElementById('invoices')?.scrollIntoView({ block: 'start' });
