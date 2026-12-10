@@ -13,6 +13,7 @@ import { ApiError, changePassword, listHistory, listSupplies, logIn, sendReading
 import { dateTime, formatDate, number, parseReading, periodName } from "./reading";
 import { HistoryReceipt, HistorySummary, statusLabel } from "./HistorySummary";
 import BillDocuments from "./BillDocuments";
+import SupportScreen from "./SupportScreen";
 import { clearBillCache } from "./bill-cache";
 import MeterPhotoViewer from "./MeterPhotoViewer";
 import ReadingPhotoModal from "./ReadingPhotoModal";
@@ -30,10 +31,11 @@ const availabilityLabel = {
 const tabs = [
   { key: "home", label: "Lettura", icon: { ios: "drop", android: "water_drop" } },
   { key: "history", label: "Dettagli", icon: { ios: "list.bullet.rectangle", android: "receipt_long" } },
+  { key: "support", label: "Assistenza", icon: { ios: "bubble.left.and.bubble.right", android: "support_agent" } },
   { key: "account", label: "Profilo", icon: { ios: "person", android: "person" } },
 ] as const;
-const heading = { home: "Autolettura", entry: "Invia autolettura", history: "Dettagli", account: "Profilo" };
-type Screen = "home" | "entry" | "history" | "account";
+const heading = { home: "Autolettura", entry: "Invia autolettura", history: "Dettagli", support: "Assistenza", account: "Profilo" };
+type Screen = keyof typeof heading;
 type Pending = { accountId: string; payload: Submit };
 type Draft = { accountId: string; supplyId: string; period: string; input: string; photo?: SavedPhoto };
 
@@ -398,7 +400,7 @@ function Workspace() {
       </View>}
       <Text accessibilityRole="header" style={styles.headerTitle}>{heading[screen]}</Text>
     </View>
-    <ScrollView key={screen} scrollEnabled={!zoomingPhoto} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+    {screen !== "support" && <ScrollView key={screen} scrollEnabled={!zoomingPhoto} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       {visibleError && <Notice error>{visibleError}</Notice>}
       {screen === "account" ? <>
         <View style={styles.card}><Text style={styles.cardTitle}>Codice di accesso</Text><Text style={styles.text}>{session.accessIdentifier}</Text></View>
@@ -522,7 +524,8 @@ function Workspace() {
           if (historySupply) void loadHistory(session, historySupply);
         }} />}
       </>}
-    </ScrollView>
+    </ScrollView>}
+    <SupportScreen key={session.token} active={screen === "support"} session={session} onError={showError} />
     {(screen === "home" || screen === "entry") && (canSend || retry) && <View style={styles.action}>
       <Button primary label={busy ? "Invio in corso…" : retry ? "Riprova invio" : screen === "home" ? "Invia autolettura" : "Rivedi e conferma"}
         disabled={busy || (!retry && screen === "entry" && (!typed.trim() || !currentDraft?.photo))}
