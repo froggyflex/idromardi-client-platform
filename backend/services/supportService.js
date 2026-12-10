@@ -12,7 +12,7 @@ function createSupportService({ database, ensureSchema = async () => {} }) {
   async function ready() { await ensureSchema(); }
   async function customer(actor, conn = database) {
     if (actor.kind !== 'CUSTOMER' || !UUID.test(actor.id || '')) throw failure(401, 'Sessione non valida.');
-    const rows = await query(`SELECT id_auto FROM activated_portal_users WHERE account_group_id = ? AND status = 'ACTIVE' AND must_change_password = 0`, [actor.id], conn);
+    const rows = await query(`SELECT id_auto FROM activated_portal_users WHERE account_group_id = ? AND status = 'ACTIVE' AND must_change_password = 0${conn !== database ? ' FOR UPDATE' : ''}`, [actor.id], conn);
     if (!rows.length) throw failure(403, 'Account non attivo oppure password da aggiornare.');
     return rows;
   }
@@ -117,6 +117,8 @@ function createSupportService({ database, ensureSchema = async () => {} }) {
       const id = identifier(input.id), subject = text(input.subject, 160), body = text(input.body, 4000);
       const hash = crypto.createHash('sha256').update(JSON.stringify({ subject, body, accountId, actor: actor.id })).digest('hex');
       await transaction(async conn => {
+        const links = await query(`SELECT id_auto FROM activated_portal_users WHERE account_group_id = ? AND status = 'ACTIVE' FOR UPDATE`, [accountId], conn);
+        if (!links.length) throw failure(409, 'L’account del cliente non è più attivo.');
         const existing = await query('SELECT * FROM portal_support_requests WHERE id = ? FOR UPDATE', [id], conn);
         if (existing[0]) {
           if (existing[0].account_group_id !== accountId || existing[0].creation_hash !== hash) throw failure(409, 'Comunicazione già utilizzata.');

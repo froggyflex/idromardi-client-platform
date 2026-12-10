@@ -5,8 +5,8 @@ import PortalAssistant from "./PortalAssistant";
 import SupportRequests from "./SupportRequests";
 import { ui, type SupportErrorHandler } from "./support-ui";
 
-export default function SupportScreen({ active, session, onError }: {
-  active: boolean; session: Session; onError: SupportErrorHandler;
+export default function SupportScreen({ active, session, onError, onPrivacy }: {
+  active: boolean; session: Session; onError: SupportErrorHandler; onPrivacy: () => void;
 }) {
   const [section, setSection] = useState<"requests" | "assistant">("requests");
   function show(next: typeof section) {
@@ -25,7 +25,7 @@ export default function SupportScreen({ active, session, onError }: {
       <SupportRequests active={active && section === "requests"} session={session} onError={onError} />
     </View>
     <View style={section === "assistant" ? ui.flex : styles.hidden}>
-      <PortalAssistant session={session} onError={onError} onRequests={() => show("requests")} />
+      <PortalAssistant session={session} onError={onError} onRequests={() => show("requests")} onPrivacy={onPrivacy} />
     </View>
   </View>;
 }

@@ -89,6 +89,11 @@ const root = "/api/portal/self-readings";
 export const logIn = (numeroUtenza: string, password: string) => request<Session>("/api/auth/login", undefined, { numeroUtenza, password });
 export const changePassword = (numeroUtenza: string, currentPassword: string, newPassword: string) =>
   request<Session>("/api/auth/change-temporary-password", undefined, { numeroUtenza, currentPassword, newPassword });
+export async function deletePortalAccount(token: string, password: string) {
+  const result = await request<{ deleted?: boolean; accountId?: string }>("/api/auth/account/delete", token, { password, confirm: true });
+  if (result.deleted !== true || !result.accountId) throw new Error("Conferma di eliminazione non disponibile. Riprova.");
+  return result.accountId;
+}
 export const listSupplies = (token: string, isCurrent: () => boolean) =>
   requestReadingData<{ accountId: string; supplies: Supply[] }>(root + "/supplies?period=platform", token, isCurrent);
 export async function sendReading(token: string, payload: Submit, photo?: { jpeg: string; capturedAt: string }): Promise<Receipt> {
@@ -141,7 +146,7 @@ export const support = {
 };
 
 export async function askPortalAssistant(token: string, message: string, signal: AbortSignal) {
-  const result = await request<{ answer?: string }>("/api/portal/chat", token, { message }, 45_000, signal);
+  const result = await request<{ answer?: string }>("/api/portal/chat", token, { message, consentVersion: "2026-12-10" }, 45_000, signal);
   if (typeof result.answer !== "string" || !result.answer.trim()) throw new Error("Risposta dell’assistente non disponibile. Riprova.");
   return result.answer;
 }

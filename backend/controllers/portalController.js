@@ -5,23 +5,26 @@ const {
   exportInvoicesByAccountGroupId,
   askPortalAssistant
 } = require("../services/portalService");
+const { prepareQuestion } = require("../services/assistantPrivacy");
 
  
 
 async function chatWithPortalAssistant(req, res, next) {
+  res.set("Cache-Control", "no-store");
   try {
     const accountGroupId = req.user?.accountGroupId;
-    const message = String(req.body.message || "").trim();
 
     if (!accountGroupId) {
       return res.status(401).json({ message: "Sessione non valida." });
     }
 
-    if (!message) {
-      return res.status(400).json({ message: "Messaggio obbligatorio." });
-    }
+    if (req.user.temporaryPassword === true) return res.status(403).json({
+      code: "PASSWORD_CHANGE_REQUIRED", message: "Cambia la password temporanea per continuare.",
+    });
+    const question = prepareQuestion(req.body);
+    if (question.error) return res.status(question.status).json({ code: question.code, message: question.error });
 
-    const answer = await askPortalAssistant(accountGroupId, message);
+    const answer = await askPortalAssistant(accountGroupId, question.message);
 
     return res.json({ answer });
   } catch (error) {

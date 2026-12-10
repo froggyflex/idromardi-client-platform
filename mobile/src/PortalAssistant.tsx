@@ -6,9 +6,10 @@ import { SupportButton, ui, type SupportErrorHandler } from "./support-ui";
 type Message = { role: "user" | "assistant"; text: string };
 const suggestions = ["Qual è la mia ultima bolletta?", "Dove trovo il PDF?", "Qual è il mio ultimo consumo?"];
 
-export default function PortalAssistant({ session, onError, onRequests }: {
-  session: Session; onError: SupportErrorHandler; onRequests: () => void;
+export default function PortalAssistant({ session, onError, onRequests, onPrivacy }: {
+  session: Session; onError: SupportErrorHandler; onRequests: () => void; onPrivacy: () => void;
 }) {
+  const [allowed, setAllowed] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(false);
@@ -20,7 +21,7 @@ export default function PortalAssistant({ session, onError, onRequests }: {
 
   async function send(question: string, retry = false) {
     const text = question.trim();
-    if (!text || request.current) return;
+    if (!allowed || !text || request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setLoading(true);
@@ -43,6 +44,25 @@ export default function PortalAssistant({ session, onError, onRequests }: {
       if (!controller.signal.aborted) setLoading(false);
     }
   }
+
+  function revoke() {
+    request.current?.abort();
+    setLoading(false);
+    setAllowed(false);
+    setMessages([]);
+    setDraft("");
+    setError("");
+    setFailedQuestion("");
+  }
+
+  if (!allowed) return <ScrollView contentContainerStyle={ui.content}>
+    <Text accessibilityRole="header" style={ui.title}>Usa l’assistente AI</Text>
+    <Text style={ui.text}>Per rispondere, OpenAI riceve la tua domanda e un riepilogo delle bollette con periodo, consumo, importo e stato. Evita di scrivere dati personali, password o codici di accesso.</Text>
+    <Text style={ui.muted}>Il consenso vale per questa sessione. Puoi revocarlo quando vuoi o contattare direttamente un operatore.</Text>
+    <SupportButton primary label="Acconsento e apro l’assistente" onPress={() => setAllowed(true)} />
+    <SupportButton label="Informativa sulla privacy" onPress={onPrivacy} />
+    <SupportButton label="Parla con un operatore" onPress={onRequests} />
+  </ScrollView>;
 
   return <View style={ui.flex}>
     <ScrollView ref={scroll} style={ui.flex} keyboardShouldPersistTaps="handled" contentContainerStyle={ui.content}
@@ -69,9 +89,10 @@ export default function PortalAssistant({ session, onError, onRequests }: {
           value={draft} maxLength={2000} multiline editable={!loading} onChangeText={setDraft} />
         <SupportButton primary label="Invia" disabled={loading || !draft.trim()} onPress={() => void send(draft)} />
       </View>
-      <Pressable accessibilityRole="button" onPress={onRequests} style={styles.operator}>
-        <Text style={ui.label}>Parla con un operatore</Text>
-      </Pressable>
+      <View style={ui.row}>
+        <Pressable accessibilityRole="button" onPress={onRequests} style={styles.operator}><Text style={ui.label}>Parla con un operatore</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={revoke} style={styles.operator}><Text style={ui.muted}>Revoca consenso</Text></Pressable>
+      </View>
     </View>
   </View>;
 }

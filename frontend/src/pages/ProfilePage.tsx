@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { MapPin, Phone, Save, User } from "lucide-react";
+import { Link } from 'react-router-dom';
 import { getCurrentPortalUser, updatePortalProfile } from "../services/api";
 import type { PortalData, PortalProfileUpdate } from "../types/portal";
 import { RecoveryEmailSettings } from "../components/RecoveryEmailSettings";
@@ -196,6 +197,11 @@ export function ProfilePage() {
           </form>
         </section>
         {customer.accountNo && /^IDM[-\s]/i.test(customer.accountNo) && <RecoveryEmailSettings token={token} />}
+        <section className="panel portal-deletion">
+          <h2>Privacy e account</h2>
+          <p><Link to="/privacy">Informativa sulla privacy</Link></p>
+          <Link to="/portal/profilo/elimina-account">Elimina account</Link>
+        </section>
       </div>
     </main>
   );

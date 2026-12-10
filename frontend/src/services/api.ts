@@ -15,7 +15,7 @@ const API_BASE_URL =
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, consentVersion: '2026-12-10' }),
     signal,
   });
 
@@ -26,6 +26,15 @@ const API_BASE_URL =
   }
 
   return data.answer;
+}
+
+export async function deletePortalAccount(token: string, password: string) {
+  const response = await fetch(`${API_BASE_URL}/auth/account/delete`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ password, confirm: true }),
+  });
+  const data = await response.json().catch(() => null) as { deleted?: boolean; message?: string } | null;
+  if (!response.ok || data?.deleted !== true) throw new Error(data?.message || 'Impossibile confermare l’eliminazione. Riprova.');
 }
 
 export type LoginResponse = {
